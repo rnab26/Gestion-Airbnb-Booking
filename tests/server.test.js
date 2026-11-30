@@ -639,6 +639,40 @@ test('Limite Gmail atteinte : pas d’erreur rouge, lecture reprise ensuite sans
   assert.ok(env.gmail.slept > 0, 'appels Gmail espacés');
 });
 
+test('Booking : séjours qui se suivent fusionnés en une seule plage iCal → aucun annulé, départs déduits (bug réel du 30 nov. 2026)', () => {
+  const { env, owner, manager } = setup();
+  const ics = (events) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//admin.booking.com//EN', 'CALSCALE:GREGORIAN']
+    .concat(...events.map(([s, e], i) => ['BEGIN:VEVENT', 'DTSTAMP:20261027T080000Z', 'DTSTART;VALUE=DATE:' + s, 'DTEND;VALUE=DATE:' + e, 'UID:m' + i + '@booking.com', 'SUMMARY:CLOSED - Not available', 'END:VEVENT']))
+    .concat(['END:VCALENDAR']).join('\r\n');
+  // Nouvelle réservation qui arrive le jour du départ de 7100000001 (4 → 7 nov.).
+  env.gmail.messages.push({ id: 'b9', from: 'Booking.com <noreply@booking.com>', date: '2026-10-26T09:00:00Z',
+    subject: 'Booking.com - Nouvelle réservation ! (7100000009, samedi 7 novembre 2026)', body: 'Booking confirmation — 7100000009' });
+  env.fetchMap[BOOKING_URL] = { body: ics([['20261104', '20261107'], ['20261107', '20261110'], ['20261115', '20261118']]) };
+  let d = env.api(owner, 'sync');
+  assert.equal(byKey(d, 'booking:7100000009').checkout, '2026-11-10');
+  // Booking fusionne ensuite les deux séjours en une plage 4 → 10 nov. (comme dans le vrai export).
+  env.fetchMap[BOOKING_URL] = { body: ics([['20261104', '20261110'], ['20261115', '20261118']]) };
+  d = env.api(owner, 'sync');
+  const a = byKey(d, 'booking:7100000001'), b = byKey(d, 'booking:7100000009');
+  assert.equal(a.status, 'confirmed');
+  assert.equal(b.status, 'confirmed', 'pas prise pour annulée');
+  assert.equal(a.checkout, '2026-11-07', 'départ = arrivée suivante dans la plage');
+  assert.equal(b.checkout, '2026-11-10', 'départ = fin de la plage');
+  assert.ok(!/absente du calendrier/.test(d.lastSync.message), d.lastSync.message);
+  assert.ok(env.api(manager, 'load').reservations.some(r => r.checkin === '2026-11-07'), 'visible chez la gestionnaire');
+  // Une réservation déjà marquée annulée à tort revient d'elle-même.
+  const rows = env.sheet('Reservations').data;
+  const H = rows[0], k = H.indexOf('key'), st = H.indexOf('status'), au = H.indexOf('autoStatus');
+  const row = rows.find(r => r[k] === 'booking:7100000009');
+  row[st] = 'cancelled'; row[au] = 'absent';
+  d = env.api(owner, 'sync');
+  assert.equal(byKey(d, 'booking:7100000009').status, 'confirmed', 'rétablie');
+  // Séjour en cours : la plage commence « aujourd'hui », pas à l'arrivée → toujours vu.
+  env.fetchMap[BOOKING_URL] = { body: ics([['20261105', '20261110'], ['20261115', '20261118']]) };
+  d = env.api(owner, 'sync');
+  assert.equal(byKey(d, 'booking:7100000001').status, 'confirmed');
+});
+
 test('Booking : dates fermées (vrai export) jamais comptées comme réservation ni montrées à la gestionnaire', () => {
   const { env, manager, data } = setup();
   const blk = byKey(data, 'booking-ical:2027-01-05_2027-10-22');

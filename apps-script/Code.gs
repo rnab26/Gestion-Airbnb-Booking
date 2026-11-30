@@ -13,7 +13,7 @@
  * Accès : chaque page est protégée par une clé secrète dans le lien (?k=...).
  */
 
-var APP_VERSION = '1.6.4'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
+var APP_VERSION = '1.6.5'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
 
 // Mise à jour automatique : code publié sur la branche « stable », que GitHub ne
 // met à jour qu'après passage des tests (voir .github/workflows/tests.yml).
@@ -777,32 +777,45 @@ function applyIcs_(ctx, src, events) {
     }
     booked++;
     var tooLong = nightsBetween_(ev.start, ev.end) > MAX_ICAL_STAY_NIGHTS;
-    // Booking : l'iCal ne donne que des dates. On le rattache à la réservation
-    // connue par e-mail qui arrive le même jour, pour récupérer le départ.
-    var match = ctx.rows.filter(function (r) {
-      return r.source === 'booking' && r.origin === 'email' && (r.status !== 'cancelled' || r.autoStatus === 'absent') && r.checkin === ev.start;
-    })[0];
-    if (match && tooLong) {
+    // Booking : l'iCal ne donne que des dates, et il fusionne en une seule plage les séjours qui
+    // se suivent (vu en réel le 30 nov. 2026 : 30 nov. → 9 déc. = 3 séjours) ; un séjour en cours
+    // commence la plage à aujourd'hui. On rattache donc à la plage TOUTES les réservations connues
+    // par e-mail qui y arrivent (sinon elles passent pour annulées), et on en déduit les départs :
+    // l'arrivée suivante dans la plage, ou la fin de la plage pour la dernière.
+    var knownBk = function (r) {
+      return r.source === 'booking' && r.origin === 'email' && (r.status !== 'cancelled' || r.autoStatus === 'absent') && isYmd_(r.checkin);
+    };
+    var inside = ctx.rows.filter(function (r) { return knownBk(r) && r.checkin >= ev.start && r.checkin < ev.end; })
+      .sort(function (a, b) { return a.checkin.localeCompare(b.checkin); });
+    var ongoing = ctx.rows.filter(function (r) { return knownBk(r) && r.checkin < ev.start && r.checkout && r.checkout > ev.start; });
+    ongoing.forEach(function (r) { revive_(ctx, r); r.seenAt = ctx.now; });
+    var match = inside.length && inside[0].checkin === ev.start ? inside[0] : null;
+    if (inside.length && tooLong) {
       // Séjour + fermeture fusionnés : le départ est inconnu, le reste de la plage est affiché bloqué.
-      revive_(ctx, match);
-      if (!lockedSet_(match).checkout && nightsBetween_(match.checkin, match.checkout) > MAX_ICAL_STAY_NIGHTS) {
+      inside.forEach(function (r) { revive_(ctx, r); r.seenAt = ctx.now; });
+      if (match && !lockedSet_(match).checkout && nightsBetween_(match.checkin, match.checkout) > MAX_ICAL_STAY_NIGHTS) {
         match.checkout = '';
         match.updatedAt = ctx.now;
         ctx.counts.updated++;
       }
-      match.seenAt = ctx.now;
-    } else if (match) {
-      revive_(ctx, match);
-      var placeholder = ctx.byKey['booking-ical:' + ev.start + '_' + ev.end];
-      if (placeholder) mergePlaceholder_(match, placeholder);
-      var locked = lockedSet_(match);
-      if (!locked.checkout && match.checkout !== ev.end) {
-        match.checkout = ev.end;
-        match.updatedAt = ctx.now;
-        ctx.counts.updated++;
-      }
-      match.seenAt = ctx.now;
+    } else if (inside.length) {
+      inside.forEach(function (r, i) {
+        revive_(ctx, r);
+        if (r === match) {
+          var placeholder = ctx.byKey['booking-ical:' + ev.start + '_' + ev.end];
+          if (placeholder) mergePlaceholder_(r, placeholder);
+        }
+        var end = i + 1 < inside.length ? inside[i + 1].checkin : ev.end;
+        if (!lockedSet_(r).checkout && r.checkout !== end) {
+          r.checkout = end;
+          r.updatedAt = ctx.now;
+          ctx.counts.updated++;
+        }
+        r.seenAt = ctx.now;
+      });
       return;
+    } else if (ongoing.length) {
+      return; // la plage ne fait que prolonger un séjour en cours
     }
     var dup = !tooLong && ctx.rows.filter(function (r) {
       return r.source !== 'booking' && r.status !== 'cancelled' && r.checkin === ev.start && r.checkout === ev.end;
