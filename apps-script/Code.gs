@@ -13,7 +13,7 @@
  * Accès : chaque page est protégée par une clé secrète dans le lien (?k=...).
  */
 
-var APP_VERSION = '1.6.5'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
+var APP_VERSION = '1.6.6'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
 
 // Mise à jour automatique : code publié sur la branche « stable », que GitHub ne
 // met à jour qu'après passage des tests (voir .github/workflows/tests.yml).
@@ -1858,7 +1858,7 @@ function parseBookingExport_(table) {
       people: people ? String(people) : '',
       guestsText: guestsText,
       country: countryName_(cell(row, 'country')),
-      phone: cell(row, 'phone').replace(/^'/, '').slice(0, 40)
+      phone: exportPhone_(cell(row, 'phone'), cell(row, 'country'))
     });
   });
   return { records: records, errors: errors };
@@ -1919,6 +1919,36 @@ function countryName_(v) {
   var s = String(v || '').trim();
   if (/^[A-Za-z]{2}$/.test(s)) return COUNTRIES_FR_[s.toLowerCase()] || s.toUpperCase();
   return s.slice(0, 80);
+}
+
+// Indicatif téléphonique par code pays ISO (« Booker country » du relevé Booking).
+var CALLING_CODES_ = {
+  fr: '33', be: '32', ch: '41', lu: '352', mc: '377', de: '49', at: '43', nl: '31', es: '34', pt: '351', it: '39',
+  gb: '44', ie: '353', us: '1', ca: '1', br: '55', ma: '212', dz: '213', tn: '216', gr: '30', pl: '48', ro: '40',
+  il: '972', se: '46', no: '47', dk: '45', fi: '358', cz: '420', hu: '36', ua: '380', tr: '90', in: '91', cn: '86',
+  jp: '81', kr: '82', au: '61', mx: '52', ar: '54', co: '57', cl: '56', pe: '51', lt: '370', lv: '371', ee: '372',
+  hr: '385', rs: '381', si: '386', sk: '421', bg: '359'
+};
+
+/**
+ * Téléphone du relevé Booking au format international (+…), pour que WhatsApp et « Appeler »
+ * marchent depuis n'importe quel pays. Vu sur un vrai relevé « avec coordonnées clients »
+ * (1er déc. 2026) : les numéros sont des chiffres seuls, indicatif compris (« 34… »), sauf
+ * certains numéros français donnés sans le 0 initial (9 chiffres). Un format non reconnu
+ * est gardé tel quel.
+ */
+function exportPhone_(raw, iso) {
+  var s = String(raw || '').replace(/^'/, '').trim().slice(0, 40);
+  if (!s || /^\+/.test(s)) return s;
+  var d = s.replace(/[\s.\-()\/]/g, '');
+  if (!/^\d+$/.test(d)) return s;
+  if (/^00\d{8,}$/.test(d)) return '+' + d.slice(2);
+  var cc = CALLING_CODES_[String(iso || '').trim().toLowerCase()];
+  if (!cc) return s;
+  if (cc === '33' && /^0?[1-9]\d{8}$/.test(d)) return '+33' + d.replace(/^0/, '');
+  var rest = d.length - cc.length;
+  if (d.indexOf(cc) === 0 && rest >= 7 && rest <= 11) return '+' + d;
+  return s;
 }
 
 function fmtEur_(n) {

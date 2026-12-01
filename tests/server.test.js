@@ -952,6 +952,23 @@ test('Export Booking : relevé .xls (structure réelle), .xlsx et CSV lus pareil
   assert.equal(p.records[0].price, 310.5);
   assert.equal(p.records[0].country, 'Royaume-Uni');
   assert.equal(p.records[0].phone, '+44 7700 900000');
+  // Relevé « avec coordonnées clients » réel (1er déc. 2026) : chiffres seuls, indicatif compris,
+  // sauf des numéros français sans le 0 (9 chiffres). Numéros fictifs de même forme.
+  assert.equal(ctx.exportPhone_('34600000001', 'es'), '+34600000001');
+  assert.equal(ctx.exportPhone_('33612345678', 'fr'), '+33612345678');
+  assert.equal(ctx.exportPhone_('612345678', 'fr'), '+33612345678', 'français sans le 0');
+  assert.equal(ctx.exportPhone_('06 12 34 56 78', 'fr'), '+33612345678');
+  assert.equal(ctx.exportPhone_('5511900000000', 'br'), '+5511900000000');
+  assert.equal(ctx.exportPhone_('0049151000000', 'de'), '+49151000000');
+  assert.equal(ctx.exportPhone_("'4915100000000", 'de'), '+4915100000000');
+  assert.equal(ctx.exportPhone_('2025550123', 'us'), '2025550123', 'format inconnu : gardé tel quel');
+  assert.equal(ctx.exportPhone_('612345678', ''), '612345678', 'sans pays : gardé tel quel');
+  assert.equal(ctx.exportPhone_('', 'fr'), '');
+  const withPhones = [['Book number', 'Booked by', 'Check-in', 'Check-out', 'Status', 'Persons', 'Price', 'Booker country', 'Phone number'],
+    ['7100000301', 'Doe, Jane', '05/10/2026', '08/10/2026', 'ok', '2', '310.50 EUR', 'fr', '612345678'],
+    ['7100000302', 'Ruiz, Ana', '09/10/2026', '11/10/2026', 'ok', '2', '210.00 EUR', 'es', '34600000001']];
+  const pp = ctx.parseBookingExport_(ctx.readTableFile_(bx.b64(bx.csv(withPhones, ','))));
+  assert.equal(JSON.stringify(pp.records.map(x => x.phone)), JSON.stringify(['+33612345678', '+34600000001']));
   assert.equal(ctx.parseExportDate_('46299'), '2026-10-04', 'date Excel en numéro de série');
   assert.equal(ctx.parseExportDate_('4 oct. 2026'), '2026-10-04');
   assert.equal(ctx.parseExportDate_('Oct 4, 2026'), '2026-10-04');
