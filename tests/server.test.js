@@ -1179,6 +1179,9 @@ test('Objectifs : réglages (objectif, ménage, charges fixes) ajoutés, modifi�
   assert.equal(d.settings.monthlyGoal, 2000);
   assert.equal(d.settings.fixedCharges.length, 1);
   // Vide = plus d'objectif.
+  d = env.api(owner, 'saveGoal', { monthlyGoal: '0' });
+  assert.equal(d.settings.monthlyGoal, 0);
+  assert.equal(d.goals.goal, 0, '0 = tout couvrir, pas « pas d\'objectif »');
   d = env.api(owner, 'saveGoal', { monthlyGoal: '' });
   assert.equal(d.goals.goal, null);
   assert.equal(d.goals.current.resteAFaire, null);
@@ -1230,6 +1233,13 @@ test('Objectifs : données incomplètes signalées (sans montant, estimé, nuits
   assert.match(sep.notes.join(' '), /sans montant.*estimés.*sans date de départ.*Commission inconnue/);
   assert.equal(g.goal, null);
   assert.equal(g.current.nightsNeeded, null);
+  // Objectif 0 = « tout couvrir » : c'est un vrai objectif, pas « pas d'objectif ».
+  const z = JSON.parse(JSON.stringify(ctx.goalsReport_(rows, stats, [], { monthlyGoal: 0, fixedCharges: [{ name: 'Crédit', amount: 1000 }], cleaningCost: '' }, '2026-10-27')));
+  assert.equal(z.goal, 0);
+  assert.equal(z.current.objectif, 0);
+  assert.equal(z.current.resteAFaire, Math.max(0, -z.current.net), 'il manque ce qui sépare le net de 0');
+  assert.equal(z.current.progressPct, z.current.net >= 0 ? 100 : 0);
+  assert.equal(z.months[0].ecart, z.months[0].net);
 });
 
 test('Objectifs : jamais chez la gestionnaire (filtré serveur), ni dans l’aperçu de sa page', () => {
