@@ -2,7 +2,7 @@
 // claire hors connexion. Les données restent servies en direct par Google.
 // Partage Android (« Partager › Gestion location ») : le fichier reçu est mis de côté
 // ici, puis la page le transmet à l'application (import de l'export Booking).
-const CACHE = 'location-v2';
+const CACHE = 'location-v3';
 const SHARE = 'gl-share';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
