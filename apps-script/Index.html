@@ -7,7 +7,7 @@
 :root{
   --bg:#f6f5f2;--card:#fff;--ink:#1d1d1f;--muted:#6b6b70;--line:#e4e2dc;--accent:#1f6f5c;--accent-ink:#fff;
   --airbnb:#e0383e;--airbnb-soft:#ffc4c6;--booking:#2f6fe0;--booking-soft:#c4d6ff;--direct:#2f9d6a;--direct-soft:#c9ecd9;--blocked:#c6c6cc;--blocked-bg:#ececee;
-  --warn:#b26a00;--warn-soft:#fff3dc;--err:#c0392b;--err-soft:#fde4e1;--ok:#2f9d6a;--radius:14px;
+  --g-brut:#7d8ea3;--g-com:#d9822b;--g-chg:#8e7cc3;--g-lost:#e5534b;--g-open:#f0b429;--warn:#b26a00;--warn-soft:#fff3dc;--err:#c0392b;--err-soft:#fde4e1;--ok:#2f9d6a;--radius:14px;
 }
 @media (prefers-color-scheme: dark){
   :root{--bg:#141416;--card:#1f1f23;--ink:#f1f1f3;--muted:#a0a0a8;--line:#33333a;--accent:#3fb394;--accent-ink:#0d1f1a;
@@ -40,7 +40,7 @@ h3{font-size:15px;margin:0 0 8px}
 .banner.warn{background:var(--warn-soft)}
 .banner.err{background:var(--err-soft)}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center;z-index:5;padding-bottom:env(safe-area-inset-bottom)}
-nav.tabs button{flex:1;max-width:150px;border:0;background:none;padding:9px 2px 10px;font-size:11.5px;color:var(--muted);cursor:pointer}
+nav.tabs button{flex:1;min-width:0;max-width:150px;border:0;background:none;padding:9px 1px 10px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);cursor:pointer}
 nav.tabs button .ic{display:block;font-size:19px;line-height:1.2}
 nav.tabs button.on{color:var(--accent);font-weight:600}
 /* calendrier */
@@ -158,6 +158,38 @@ summary{cursor:pointer;color:var(--accent);font-size:14px}
 .loading{display:flex;flex-direction:column;align-items:center;gap:12px;padding:60px 16px;color:var(--muted)}
 .spin{width:28px;height:28px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:sp 0.8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
+/* objectifs */
+.g-big{font-size:28px;font-weight:800;margin:2px 0 8px}
+.g-big.neg{color:var(--err)}
+.g-prog{height:14px;border-radius:7px;background:var(--bg);border:1px solid var(--line);overflow:hidden}
+.g-prog>i{display:block;height:100%;background:var(--accent);border-radius:7px}
+.g-prog>i.done{background:var(--ok)}
+.ok-t{color:var(--ok)}
+.warn-t{color:var(--err)}
+.wf{display:grid;grid-template-columns:96px 1fr auto;gap:8px 8px;align-items:center;font-size:13px}
+.wf>b{text-align:right;white-space:nowrap}
+.wf-track{position:relative;height:20px;background:var(--bg);border-radius:5px}
+.wf-track>i{position:absolute;top:0;bottom:0;border-radius:5px}
+.wf-brut{background:var(--g-brut)}.wf-com{background:var(--g-com)}.wf-chg{background:var(--g-chg)}.wf-net{background:var(--accent)}.wf-neg{background:var(--err)}
+.nbar{display:flex;height:30px;border-radius:8px;overflow:hidden;gap:2px;background:var(--bg)}
+.nbar>i{display:flex;align-items:center;justify-content:center;font-style:normal;font-size:12px;font-weight:700;color:#fff;min-width:4px}
+.n-booked{background:var(--accent)}.n-closed{background:var(--blocked)}.n-lost{background:var(--g-lost)}.n-open{background:var(--g-open)}
+.nbar>i.n-closed,.nbar>i.n-open{color:#1d1d1f}
+.nleg{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12.5px;margin-top:10px}
+.nleg span{display:flex;gap:4px;align-items:baseline}.nleg b{margin-left:auto;padding-right:4px}
+.hist{position:relative;display:flex;align-items:stretch;gap:6px;height:170px;padding-top:4px}
+.hcol{flex:1;display:flex;flex-direction:column;align-items:center;border:0;background:none;padding:0;cursor:pointer;min-width:0;color:inherit}
+.hcol .hv{font-size:11px;font-weight:600;white-space:nowrap;height:16px}
+.hcol .hbar-w{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;position:relative}
+.hcol .hbar{display:block;width:70%;max-width:38px;background:var(--muted);border-radius:6px 6px 0 0;min-height:2px}
+.hcol .hbar.ok{background:var(--ok)}.hcol .hbar.ko{background:var(--g-lost)}.hcol .hbar.fut{opacity:.45}
+.hcol .hl{font-size:11px;color:var(--muted);height:18px;line-height:18px}
+.hcol.sel .hl{color:var(--ink);font-weight:700}
+.hist-goal{position:absolute;left:0;right:0;border-top:2px dashed var(--ink);opacity:.55;pointer-events:none;z-index:1}
+.hist-goal span{position:absolute;left:0;top:2px;background:var(--card);padding:0 3px;font-size:10px;color:var(--ink)}
+.chg{display:grid;grid-template-columns:1fr auto 36px 36px;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
+.chg.tot{grid-template-columns:1fr auto;border-bottom:0;font-weight:600;margin-bottom:8px}
+.icon-btn.sm{width:36px;height:36px;font-size:15px}
 .linkbox{font-size:12px;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0}
 .sticky-save{position:sticky;bottom:70px;margin-top:14px}
 </style>
@@ -170,7 +202,7 @@ summary{cursor:pointer;color:var(--accent);font-size:14px}
 <script>
 (function () {
 'use strict';
-var S = { boot: BOOT, data: null, tab: 'planning', month: '', year: 0, resView: 'upcoming', resSource: '', resQuery: '', noteView: 'upcoming', busy: false, loadError: '',
+var S = { boot: BOOT, data: null, tab: 'planning', month: '', year: 0, resView: 'upcoming', resSource: '', resQuery: '', noteView: 'upcoming', goalYm: '', busy: false, loadError: '',
   preview: false, ownerData: null, loadedAt: 0 }; // preview : le propriétaire regarde la page de la gestionnaire (lecture seule)
 var SRC = { airbnb: 'Airbnb', booking: 'Booking', direct: 'Direct' };
 var MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -428,7 +460,7 @@ function renderInstall(app) {
 }
 
 // ======== propriétaire ========
-var TABS = [['planning', '📅', 'Planning'], ['revenus', '💶', 'Revenus'], ['resas', '🧾', 'Réservations'], ['notes', '📝', 'Notes'], ['reglages', '⚙️', 'Réglages']];
+var TABS = [['objectifs', '🎯', 'Objectifs'], ['planning', '📅', 'Planning'], ['revenus', '💶', 'Revenus'], ['resas', '🧾', 'Réservations'], ['notes', '📝', 'Notes'], ['reglages', '⚙️', 'Réglages']];
 
 function renderOwner(app) {
   var d = S.data;
@@ -437,7 +469,7 @@ function renderOwner(app) {
     : '<span class="chip">Jamais synchronisé</span>';
   var html = '<header class="top"><h1>' + esc(d.settings.apartmentName) + '</h1>' + chip +
     '<button class="icon-btn" id="syncBtn" title="Synchroniser maintenant" aria-label="Synchroniser maintenant">↻</button></header><div class="wrap">';
-  html += ({ planning: viewPlanning, revenus: viewRevenus, resas: viewResas, notes: viewNotes, reglages: viewSettings })[S.tab]();
+  html += ({ objectifs: viewObjectifs, planning: viewPlanning, revenus: viewRevenus, resas: viewResas, notes: viewNotes, reglages: viewSettings })[S.tab]();
   html += '</div><nav class="tabs">' + TABS.map(function (t) {
     return '<button data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '"><span class="ic">' + t[1] + '</span>' + t[2] + '</button>';
   }).join('') + '</nav>';
@@ -447,7 +479,7 @@ function renderOwner(app) {
   });
   $('#syncBtn').onclick = function () { syncNow(this); };
   bindCommon(app);
-  ({ planning: bindPlanning, revenus: bindRevenus, resas: bindResas, notes: bindNotes, reglages: bindSettings })[S.tab](app);
+  ({ objectifs: bindObjectifs, planning: bindPlanning, revenus: bindRevenus, resas: bindResas, notes: bindNotes, reglages: bindSettings })[S.tab](app);
 }
 
 function syncNow(btn) {
@@ -662,6 +694,182 @@ function bindPlanning(root) {
   bindCalendar(root);
   $('#addRes', root).onclick = function () { var d = S.data.today; editReservation({ checkin: d, checkout: addDays(d, 1), source: 'direct', origin: 'manual', status: 'confirmed' }); };
   $('#addNote', root).onclick = function () { editNote({ date: S.data.today, visible: '1' }); };
+}
+
+// ----- objectifs -----
+// Mois affiché : index dans goals.months (le mois en cours par défaut). Tout est calculé sur le serveur (goalsReport_).
+function goalMonths() { return (S.data.goals && S.data.goals.months) || []; }
+function goalIdx() {
+  var ms = goalMonths();
+  if (S.goalYm) for (var i = 0; i < ms.length; i++) if (ms[i].ym === S.goalYm) return i;
+  for (var j = 0; j < ms.length; j++) if (ms[j].current) return j;
+  return ms.length - 1;
+}
+function nightsWord(n) { return n + ' nuit' + (n > 1 ? 's' : ''); }
+function viewObjectifs() {
+  var g = S.data.goals;
+  if (!g) return '<div class="loading"><div class="spin"></div>Chargement…</div>';
+  if (g.error) return '<div class="banner err" id="goalErr"><b>Impossible de calculer les objectifs.</b><br>' + esc(g.error) + '</div><button class="btn primary" id="goalRetry">Réessayer</button>';
+  var ms = g.months, i = goalIdx(), m = ms[i];
+  var html = '<div class="cal-head"><button class="icon-btn" id="gPrev" aria-label="Mois précédent"' + (i <= 0 ? ' disabled' : '') + '>‹</button><div class="title">' + monthTitle(m.ym) +
+    '</div><button class="icon-btn" id="gNext" aria-label="Mois suivant"' + (i >= ms.length - 1 ? ' disabled' : '') + '>›</button></div>';
+  // 1. Progression vers l'objectif (ou invitation à le fixer)
+  if (g.goal === null) {
+    html += '<div class="card goal-empty" id="goalEmpty"><h3>🎯 Fixe ton objectif du mois</h3><p class="help">Ce que tu veux gagner chaque mois, net (après commissions et charges). Je te montre où tu en es et ce qu\'il reste à rattraper.</p>' +
+      '<button class="btn primary" id="setGoal">Fixer mon objectif</button></div>';
+  } else {
+    var pct = g.goal ? Math.max(0, Math.round(m.net / g.goal * 100)) : 0;
+    var reached = m.net >= g.goal;
+    var c = g.current;
+    var sub;
+    if (m.current) {
+      sub = reached ? '<b class="ok-t">Objectif atteint ✓</b>' :
+        'Reste à faire <b>' + fmtMoney(c.resteAFaire) + '</b>' + (c.nightsNeeded ? ' ≈ <b>' + nightsWord(c.nightsNeeded) + '</b> au net moyen (' + fmtMoney(c.perNight) + '/nuit)' : '') +
+        '<br>' + nightsWord(c.nightsFreeFuture) + ' encore libres ce mois-ci' + (c.reachable === false ? ' : <b class="warn-t">pas assez pour rattraper tout l\'écart</b>' : c.reachable ? ' : c\'est encore jouable' : '');
+    } else if (m.past) {
+      sub = reached ? '<b class="ok-t">Objectif atteint ✓</b> (+' + fmtMoney(m.ecart) + ')' : 'Manqué de <b class="warn-t">' + fmtMoney(-m.ecart) + '</b>';
+    } else {
+      sub = 'Déjà réservé : ' + fmtMoney(m.net) + (reached ? ' <b class="ok-t">✓</b>' : ' · manque ' + fmtMoney(-m.ecart)) + '<br>' + nightsWord(m.nights.freeFuture) + ' encore libres';
+    }
+    html += '<div class="card" id="goalProgress"><div class="spread"><span class="small muted">Net du mois</span><span class="small muted">Objectif ' + fmtMoney(g.goal) + '</span></div>' +
+      '<div class="g-big' + (m.net < 0 ? ' neg' : '') + '">' + fmtMoney(m.net) + ' <span class="small muted">· ' + pct + ' %</span></div>' +
+      '<div class="g-prog" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><i class="' + (reached ? 'done' : '') + '" style="width:' + Math.min(100, pct) + '%"></i></div>' +
+      '<p class="small" style="margin:8px 0 0">' + sub + '</p></div>';
+  }
+  if (m.notes.length) html += '<div class="banner warn small" id="goalNotes"><b>Données incomplètes ce mois-ci :</b><ul style="margin:4px 0 0;padding-left:18px">' + m.notes.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></div>';
+  // 2. Cascade brut → commissions → charges → net
+  var lo = Math.min(0, m.net), hi = Math.max(m.brut, 0.01), span = hi - lo;
+  function seg(from, to, cls) {
+    var a = Math.min(from, to), b = Math.max(from, to);
+    return '<span class="wf-track"><i class="' + cls + '" style="left:' + ((a - lo) / span * 100).toFixed(2) + '%;width:' + Math.max(0.6, (b - a) / span * 100).toFixed(2) + '%"></i></span>';
+  }
+  var afterCom = m.brut - m.commissions;
+  var chargeLbl = 'Charges' + (m.cleaningCount && m.cleaning ? '<br><span class="muted">ménage ' + m.cleaningCount + ' × ' + shortMoney(m.cleaning / m.cleaningCount) + '</span>' : '');
+  html += '<div class="card" id="goalWaterfall"><h3>Du brut au net</h3>' +
+    '<div class="wf"><span>Brut encaissé</span>' + seg(0, m.brut, 'wf-brut') + '<b>' + fmtMoney(m.brut) + '</b>' +
+    '<span>Commissions</span>' + seg(afterCom, m.brut, 'wf-com') + '<b>− ' + fmtMoney(m.commissions) + '</b>' +
+    '<span>' + chargeLbl + '</span>' + seg(afterCom - m.charges, afterCom, 'wf-chg') + '<b>− ' + fmtMoney(m.charges) + '</b>' +
+    '<span><b>Net</b></span>' + seg(0, m.net, m.net < 0 ? 'wf-neg' : 'wf-net') + '<b class="' + (m.net < 0 ? 'warn-t' : '') + '">' + fmtMoney(m.net) + '</b></div>' +
+    (m.estimated ? '<p class="help" style="margin:6px 0 0">Dont ≈ ' + fmtMoney(m.estimated) + ' estimés (séjours Booking pas encore facturés).</p>' : '') +
+    (!g.fixedCharges.length ? '<p class="help" style="margin:6px 0 0">Aucune charge fixe saisie (loyer, électricité…). <button class="btn small" id="addCharge0">+ Ajouter une charge</button></p>' : '') + '</div>';
+  // 3. Nuits : louées / fermées / libres passées (perdues) / libres à venir (à rattraper)
+  var n = m.nights;
+  var parts = [['booked', 'Louées', n.booked], ['closed', 'Fermées', n.closed], ['lost', 'Libres passées (perdues)', n.freePast], ['open', 'Libres à venir (à rattraper)', n.freeFuture]];
+  html += '<div class="card" id="goalNights"><h3>Nuits du mois</h3><div class="nbar">' + parts.filter(function (p) { return p[2]; }).map(function (p) {
+    return '<i class="n-' + p[0] + '" style="flex:' + p[2] + '" title="' + esc(p[1]) + '">' + (p[2] / n.days > 0.08 ? p[2] : '') + '</i>';
+  }).join('') + '</div><div class="nleg">' + parts.map(function (p) {
+    return '<span data-n="' + p[0] + '"><i class="sw n-' + p[0] + '"></i>' + esc(p[1]) + ' <b>' + p[2] + '</b></span>';
+  }).join('') + '</div>' +
+    '<p class="small muted" style="margin:6px 0 0">' + n.booked + ' / ' + n.days + ' nuits louées (' + Math.round(n.booked / n.days * 100) + ' %)' + (m.avgNetPerNight !== null ? ' · ' + fmtMoney(m.avgNetPerNight) + ' net moyen / nuit' : '') + '</p></div>';
+  // 4. Historique : 6 mois jusqu'au mois affiché, objectif en pointillés
+  var hist = ms.slice(Math.max(0, i - 5), i + 1);
+  var top = Math.max.apply(null, hist.map(function (x) { return x.net; }).concat([g.goal || 0, 1])) * 1.12; // marge au-dessus de la ligne d'objectif
+  html += '<div class="card" id="goalHistory"><h3>6 derniers mois</h3><div class="hist">' +
+    (g.goal ? '<div class="hist-goal" style="bottom:calc(18px + (100% - 38px) * ' + (g.goal / top).toFixed(3) + ')"><span>objectif</span></div>' : '') +
+    hist.map(function (x) {
+      var h = Math.max(0, x.net) / top * 100;
+      var cls = g.goal === null ? '' : x.net >= g.goal ? ' ok' : ' ko';
+      return '<button class="hcol' + (x.ym === m.ym ? ' sel' : '') + '" data-gym="' + x.ym + '"><span class="hv' + (x.net < 0 ? ' warn-t' : '') + '">' + shortMoney(x.net) + '</span><span class="hbar-w"><i class="hbar' + cls + (x.past || x.current ? '' : ' fut') + '" style="height:' + h.toFixed(1) + '%"></i></span><span class="hl">' + MONTHS_S[+x.ym.slice(5, 7) - 1] + '</span></button>';
+    }).join('') + '</div></div>';
+  html += '<div class="row" style="margin-top:4px"><button class="btn small" id="editGoal">🎯 ' + (g.goal === null ? 'Fixer l\'objectif' : 'Modifier l\'objectif') + '</button><button class="btn small" data-goto="reglages" id="goCharges">Charges fixes (' + g.fixedCharges.length + ') ›</button></div>';
+  return html;
+}
+function shortMoney(v) { return Math.abs(v) >= 1000 ? (Math.round(v / 100) / 10).toString().replace('.', ',') + ' k€' : Math.round(v) + ' €'; }
+function bindObjectifs(root) {
+  var r = $('#goalRetry', root);
+  if (r) { r.onclick = load; return; }
+  var ms = goalMonths();
+  var p = $('#gPrev', root), n = $('#gNext', root);
+  if (p) p.onclick = function () { var i = goalIdx(); if (i > 0) { S.goalYm = ms[i - 1].ym; render(); } };
+  if (n) n.onclick = function () { var i = goalIdx(); if (i < ms.length - 1) { S.goalYm = ms[i + 1].ym; render(); } };
+  root.querySelectorAll('[data-gym]').forEach(function (b) { b.onclick = function () { S.goalYm = b.getAttribute('data-gym'); render(); }; });
+  ['#setGoal', '#editGoal'].forEach(function (id) { var b = $(id, root); if (b) b.onclick = editGoal; });
+  var a0 = $('#addCharge0', root);
+  if (a0) a0.onclick = function () { editCharge({}); };
+}
+// Objectif mensuel + coût du ménage : enregistrés seuls (sans toucher au reste des réglages).
+function editGoal() {
+  var s = S.data.settings;
+  var fee = +s.managerFee || 0;
+  var html = '<h3>Objectif du mois</h3><form id="goalForm">' +
+    '<label class="f"><span>Objectif mensuel (net, €)</span><input type="text" inputmode="decimal" name="monthlyGoal" value="' + esc(s.monthlyGoal === '' ? '' : String(s.monthlyGoal).replace('.', ',')) + '" placeholder="ex. 2 000"></label>' +
+    '<p class="help">Net = revenus après commissions − charges fixes − ménage. Vide = pas d\'objectif.</p>' +
+    '<label class="f"><span>Coût du ménage par séjour (€, facultatif)</span><input type="text" inputmode="decimal" name="cleaningCost" value="' + esc(s.cleaningCost === '' ? '' : String(s.cleaningCost).replace('.', ',')) + '" placeholder="Vide = non compté"></label>' +
+    (fee ? '<p class="help">Ta gestionnaire touche ' + fmtMoney(fee) + ' par départ (réglage de sa page). <button type="button" class="btn small" id="useFee">Utiliser ' + fmtMoney(fee) + '</button></p>' : '<p class="help">Compté à chaque départ, dans le mois du départ.</p>') +
+    '<div class="actions"><button type="button" class="btn" data-close>Annuler</button><button type="submit" class="btn primary" id="goalSave">Enregistrer</button></div></form>';
+  openModal(html, function (m) {
+    m.querySelector('[data-close]').onclick = closeModal;
+    var u = m.querySelector('#useFee');
+    if (u) u.onclick = function () { m.querySelector('[name=cleaningCost]').value = String(fee).replace('.', ','); };
+    m.querySelector('#goalForm').onsubmit = function (e) {
+      e.preventDefault();
+      var fd = new FormData(this);
+      act('saveGoal', { monthlyGoal: (fd.get('monthlyGoal') || '').trim(), cleaningCost: (fd.get('cleaningCost') || '').trim() }, 'Objectif enregistré', m.querySelector('#goalSave'));
+    };
+  });
+}
+function editCharge(c) {
+  var isNew = !c.id;
+  var html = '<h3>' + (isNew ? 'Nouvelle charge fixe' : 'Modifier la charge') + '</h3><form id="chargeForm">' +
+    '<label class="f"><span>Nom</span><input type="text" name="name" maxlength="60" value="' + esc(c.name || '') + '" placeholder="ex. Loyer, Électricité, Internet" required></label>' +
+    '<label class="f"><span>Montant par mois (€)</span><input type="text" inputmode="decimal" name="amount" value="' + esc(c.amount === undefined ? '' : String(c.amount).replace('.', ',')) + '" placeholder="ex. 800" required></label>' +
+    '<div class="actions">' + (isNew ? '' : '<button type="button" class="btn danger" id="chargeDel">Supprimer</button>') + '<button type="button" class="btn" data-close>Annuler</button>' +
+    '<button type="submit" class="btn primary" id="chargeSave">' + (isNew ? 'Ajouter' : 'Enregistrer') + '</button></div></form>';
+  openModal(html, function (m) {
+    var cl = m.querySelector('[data-close]');
+    if (cl) cl.onclick = closeModal;
+    m.querySelector('#chargeForm').onsubmit = function (e) {
+      e.preventDefault();
+      var fd = new FormData(this);
+      act('saveCharge', { id: c.id || '', name: (fd.get('name') || '').trim(), amount: (fd.get('amount') || '').trim() }, isNew ? 'Charge ajoutée' : 'Charge enregistrée', m.querySelector('#chargeSave'));
+    };
+    var del = m.querySelector('#chargeDel');
+    if (del) del.onclick = function () { askDeleteCharge(c); };
+  });
+}
+function askDeleteCharge(c) {
+  confirmDialog('Supprimer la charge « ' + c.name + ' » (' + fmtMoney(c.amount) + ' par mois) ?', 'Supprimer', true).then(function (ok) {
+    if (ok) act('deleteCharge', { id: c.id }, 'Charge supprimée');
+  });
+}
+function goalCard() {
+  var s = S.data.settings, list = s.fixedCharges || [];
+  var total = list.reduce(function (t, c) { return t + (+c.amount || 0); }, 0);
+  return '<div class="card" id="goalCard"><h3>Objectif et charges</h3>' +
+    '<div class="spread"><span>Objectif mensuel (net)<br><b>' + (s.monthlyGoal === '' ? '<span class="muted">non fixé</span>' : fmtMoney(s.monthlyGoal)) + '</b></span><button type="button" class="btn small" id="goalEditBtn">Modifier</button></div>' +
+    '<p class="small" style="margin:6px 0 10px">Ménage par séjour : ' + (s.cleaningCost === '' ? '<span class="muted">non compté</span>' : fmtMoney(s.cleaningCost)) + '</p>' +
+    '<p class="small muted" style="margin:0 0 4px">Charges fixes mensuelles</p>' +
+    (list.length ? list.map(function (c) {
+      return '<div class="chg" data-charge="' + esc(c.id) + '"><span>' + esc(c.name) + '</span><b>' + fmtMoney(c.amount) + '</b>' +
+        '<button type="button" class="icon-btn sm" data-chedit="' + esc(c.id) + '" aria-label="Modifier ' + esc(c.name) + '">✎</button>' +
+        '<button type="button" class="icon-btn sm" data-chdel="' + esc(c.id) + '" aria-label="Supprimer ' + esc(c.name) + '">🗑</button></div>';
+    }).join('') + '<div class="chg tot"><span>Total par mois</span><b>' + fmtMoney(total) + '</b></div>' : '<p class="small muted" id="noCharges">Aucune charge (ex. loyer, électricité, internet).</p>') +
+    '<button type="button" class="btn small" id="addCharge">+ Ajouter une charge</button>' +
+    '<p class="help">Comptées chaque mois dans l\'onglet Objectifs : net = revenus après commissions − charges fixes − ménage × départs du mois.</p></div>';
+}
+function posteCard() {
+  var u = S.data.posteUrl;
+  return '<div class="card" id="posteCard"><h3>Lien pour le Poste de commande</h3>' +
+    '<p class="help">Lecture seule : résumé mois par mois (brut, commissions, charges, net, objectif, nuits) en JSON, sans aucun nom ni téléphone. Différent de ton lien propriétaire.</p>' +
+    (u ? '<div class="linkbox" id="posteLink">' + esc(u) + '</div><div class="row"><button type="button" class="btn small" data-copy="' + esc(u) + '">Copier le lien</button>' +
+      '<button type="button" class="btn small" id="posteRegen">Changer le lien</button><button type="button" class="btn small danger" id="posteRevoke">Retirer le lien</button></div>'
+      : '<p class="small muted">Aucun lien actif.</p><button type="button" class="btn small primary" id="posteCreate">Créer le lien</button>') + '</div>';
+}
+function bindGoalSettings(root) {
+  var list = S.data.settings.fixedCharges || [];
+  function byId(id) { return list.filter(function (c) { return c.id === id; })[0]; }
+  $('#goalEditBtn', root).onclick = editGoal;
+  $('#addCharge', root).onclick = function () { editCharge({}); };
+  root.querySelectorAll('[data-chedit]').forEach(function (b) { b.onclick = function () { var c = byId(b.getAttribute('data-chedit')); if (c) editCharge(c); }; });
+  root.querySelectorAll('[data-chdel]').forEach(function (b) { b.onclick = function () { var c = byId(b.getAttribute('data-chdel')); if (c) askDeleteCharge(c); }; });
+  var pc = $('#posteCreate', root), pg = $('#posteRegen', root), pr = $('#posteRevoke', root);
+  if (pc) pc.onclick = function () { act('createPosteLink', {}, 'Lien créé : copie-le dans ton Poste de commande', pc); };
+  if (pg) pg.onclick = function () {
+    confirmDialog('Changer le lien du Poste de commande ? L\'ancien ne marchera plus : il faudra coller le nouveau.', 'Changer le lien', true).then(function (ok) { if (ok) act('createPosteLink', {}, 'Nouveau lien créé : pense à le coller dans le Poste'); });
+  };
+  if (pr) pr.onclick = function () {
+    confirmDialog('Retirer le lien du Poste de commande ? Il ne recevra plus rien.', 'Retirer le lien', true).then(function (ok) { if (ok) act('revokePosteLink', {}, 'Lien retiré'); });
+  };
 }
 
 // ----- revenus -----
@@ -938,7 +1146,7 @@ function viewSettings() {
     return '<label class="check"><input type="checkbox" name="' + name + '"' + (s[name] ? ' checked' : '') + '><span>' + label + (help ? '<br><span class="help">' + help + '</span>' : '') + '</span></label>';
   };
   var waText = encodeURIComponent('Voici le planning de l\'appartement (à garder dans tes favoris) : ' + d.managerUrl);
-  return '<form id="setForm">' +
+  return goalCard() + '<form id="setForm">' +
     '<div class="card"><h3>Appartement</h3><label class="f"><span>Nom affiché</span><input type="text" name="apartmentName" value="' + esc(s.apartmentName) + '"></label>' +
     '<div class="row" style="flex-wrap:nowrap"><label class="f" style="flex:1"><span>Heure d\'arrivée</span><input type="time" name="checkinTime" value="' + esc(s.checkinTime) + '"></label>' +
     '<label class="f" style="flex:1"><span>Heure de départ</span><input type="time" name="checkoutTime" value="' + esc(s.checkoutTime) + '"></label></div>' +
@@ -992,7 +1200,7 @@ function viewSettings() {
     '<button type="button" class="btn small" id="updBtn">Vérifier maintenant</button></div>' +
     '<div class="card"><h3>Mes données</h3><p class="help">Tout est stocké dans un Google Sheet de ton Drive (export, sauvegarde, filtres…).</p>' +
     '<a class="btn small" style="text-decoration:none" target="_blank" href="' + esc(d.sheetUrl) + '">Ouvrir le Google Sheet</a></div>' +
-    '<div class="sticky-save"><button type="submit" class="btn primary" style="width:100%" id="setSave">Enregistrer les réglages</button></div></form>';
+    '<div class="sticky-save"><button type="submit" class="btn primary" style="width:100%" id="setSave">Enregistrer les réglages</button></div></form>' + posteCard();
 }
 var IMPORT_ACCEPT = '.csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 function importCard() {
@@ -1070,6 +1278,7 @@ function copyText(t) {
 }
 function bindSettings(root) {
   root.querySelectorAll('[data-copy]').forEach(function (b) { b.onclick = function () { copyText(b.getAttribute('data-copy')); }; });
+  bindGoalSettings(root);
   $('#bkFile', root).onchange = function () { var file = this.files && this.files[0]; this.value = ''; importBookingFile(file); };
   $('#updBtn', root).onclick = function () { act('checkUpdate', {}, 'Vérification terminée', this).then(function (ok) { if (ok && S.data.lastUpdate) toast(S.data.lastUpdate.message); }); };
   $('#regen', root).onclick = function () {

@@ -17,6 +17,29 @@ autonomie, réponses courtes, preuves avant d'affirmer).
   ont chacun la leur. Les données de la gestionnaire sont filtrées dans
   `managerData_` (jamais de montant).
 
+## Lien du Poste de commande (lecture seule, 1.7.0)
+
+`GET <URL du déploiement Web>/exec?poste=<jeton>` (Google répond par une redirection 302 vers
+googleusercontent.com : suivre les redirections). Jeton créé, changé ou retiré par le propriétaire dans
+Réglages › « Lien pour le Poste de commande » (propriété privée `posteToken`, différente du lien
+propriétaire, comparée en temps constant par `safeEqual_`). Calcul : `goalsReport_` (le même que l'onglet
+Objectifs), forme publique : `posteSummary_`. Jamais de nom, téléphone, code ni note. Réponse JSON :
+
+```
+{ ok: true, app: "gestion-location", version, generatedAt (ISO), apartment, currency: "EUR", today: "AAAA-MM-JJ",
+  goal: number|null,
+  current: { ym, net, objectif, progressPct, resteAFaire, perNight, nightsNeeded, nightsFreeFuture, reachable },
+  months: [ /* 14 mois : 11 passés, le mois en cours, 2 à venir */
+    { ym: "AAAA-MM", brut, commissions, charges, chargesFixed, cleaning, net, objectif, ecart, estimated,
+      nightsBooked, nightsClosed, nightsFreePast, nightsFreeFuture, days, avgNetPerNight|null, complete, notes: [texte] } ] }
+```
+
+Lien invalide ou retiré : `{ ok: false, error: "Lien invalide ou retiré." }`. Définitions : brut = net
+plateformes + commissions connues ; charges = charges fixes + ménage × départs du mois ; net = brut −
+commissions − charges ; `avgNetPerNight` = net après commissions (avant charges) par nuit louée ;
+`nightsClosed` = dates fermées et trous non réservables (`closuresFor_`), jamais comptées libres ;
+`complete: false` + `notes` quand des montants manquent, sont estimés, ou que des nuits Booking passées sont inconnues.
+
 ## Faits vérifiés sur les vrais e-mails de Raphaël (27 oct. 2026)
 
 - Airbnb « Réservation confirmée : X arrive le … » : contient le code HM…, les
@@ -92,4 +115,5 @@ Raphaël a donné (27 oct. 2026) tous les accès : commits, merges dans main, Gi
   - Les nuits annulées 16 à 30 jours avant ont été relouées aux deux tiers (33 sur 49).
   - Seules 3 réservations Booking sur 50 sont faites moins de 7 jours avant l'arrivée, 8 sur 50 moins de 14 jours avant.
   - Chiffres Booking du 2 sept. au 1er déc. : 53,8 % d'annulations sur le tarif flexible, 0 % sur le non remboursable (−10 %). Avril 2026 : 72,4 % contre 33,8 % pour les logements comparables.
-- [ ] Idées non faites : dépenses (ménage, charges), export comptable, flux iCal pour la gestionnaire
+- [x] 1.7.0 (2 déc.) : onglet « Objectifs » (propriétaire, 1er onglet), demande de Raphaël : net du mois vs objectif (barre de progression, reste à faire ≈ N nuits au net moyen des mois passés complets, nuits encore libres), cascade brut → commissions → charges → net, nuits louées / fermées / libres passées (perdues) / libres à venir (à rattraper), 6 derniers mois avec ligne d'objectif, ‹ › sur 14 mois, notes visibles si données incomplètes. Réglages › « Objectif et charges » : objectif mensuel net, ménage par séjour (bouton « Utiliser » le forfait de la gestionnaire), charges fixes (ajout / modif / suppression avec confirmation), enregistrés par leurs propres actions (`saveGoal`, `saveCharge`, `deleteCharge`). Calcul unique `goalsReport_` (sur `computeStats_` et `closuresFor_`) ; jamais envoyé à la gestionnaire (testé). Lien JSON lecture seule pour le Poste de commande (voir plus haut). Non couvert : charges qui changent d'un mois à l'autre (le montant actuel s'applique aux 14 mois), dépenses ponctuelles. Tests UI lancés en local avec le Chrome du PC (le Chromium de Playwright est absent) ; pwa.test.js non rejouable ainsi (Chrome 158 → « in-incognito »), `docs/` non modifié
+- [ ] Idées non faites : dépenses ponctuelles, export comptable, flux iCal pour la gestionnaire
