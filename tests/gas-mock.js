@@ -274,7 +274,14 @@ function createEnv(opts) {
         return t;
       }
     },
-    Logger: { log: x => logs.push(x) }
+    Logger: { log: x => logs.push(x) },
+    ContentService: {
+      MimeType: { JSON: 'JSON', TEXT: 'TEXT' },
+      createTextOutput(text) {
+        const out = { mime: 'TEXT', getContent: () => text, setMimeType(m) { out.mime = m; return out; }, getMimeType: () => out.mime };
+        return out;
+      }
+    }
   };
   // Date du jour figée pour les tests (FAKE_NOW), sinon la vraie date : les données de test datent d'octobre 2026.
   if (process.env.FAKE_NOW) {

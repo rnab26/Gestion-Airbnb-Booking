@@ -1143,3 +1143,152 @@ test('Booking à venir (pas encore dans l’export) : estimation = nuits × net 
   const avg = exact.reduce((s, r) => s + r.net, 0) / exact.reduce((s, r) => s + r.nights, 0);
   assert.ok(Math.abs(two.net - 2 * avg) < 0.05, two.net + ' vs ' + 2 * avg);
 });
+
+// ---------- Objectifs (1.7.0) ----------
+// Aujourd'hui = 27 oct. 2026 (FAKE_NOW). Séjours directs : net = prix, pas de commission.
+function goalsSetup() {
+  const s = setup({ withIcal: false, noSync: true });
+  const { env, owner } = s;
+  env.api(owner, 'saveReservation', { guest: 'Ami A', checkin: '2026-10-01', checkout: '2026-10-05', amountGross: '400', source: 'direct' });
+  env.api(owner, 'saveReservation', { guest: 'Ami B', checkin: '2026-10-28', checkout: '2026-11-02', amountGross: '600', source: 'direct' });
+  env.api(owner, 'saveReservation', { guest: 'Fermé', checkin: '2026-10-20', checkout: '2026-10-22', status: 'blocked', source: 'direct' });
+  return s;
+}
+
+test('Objectifs : réglages (objectif, ménage, charges fixes) ajoutés, modifiés, supprimés, contrôlés', () => {
+  const { env, owner } = goalsSetup();
+  let d = env.api(owner, 'saveGoal', { monthlyGoal: '2 000 €', cleaningCost: '50' });
+  assert.equal(d.settings.monthlyGoal, 2000);
+  assert.equal(d.settings.cleaningCost, 50);
+  d = env.api(owner, 'saveCharge', { name: 'Loyer', amount: '800' });
+  d = env.api(owner, 'saveCharge', { name: 'Électricité', amount: '60,50' });
+  assert.deepEqual(d.settings.fixedCharges.map(c => [c.name, c.amount]), [['Loyer', 800], ['Électricité', 60.5]]);
+  const elec = d.settings.fixedCharges[1];
+  d = env.api(owner, 'saveCharge', { id: elec.id, name: 'Électricité', amount: '70' });
+  assert.equal(d.settings.fixedCharges[1].amount, 70);
+  assert.equal(d.goals.chargesFixed, 870);
+  d = env.api(owner, 'deleteCharge', { id: elec.id });
+  assert.deepEqual(d.settings.fixedCharges.map(c => c.name), ['Loyer']);
+  assert.throws(() => env.api(owner, 'deleteCharge', { id: elec.id }), /n'existe plus/);
+  assert.throws(() => env.api(owner, 'saveCharge', { name: '', amount: '10' }), /donne-lui un nom/);
+  assert.throws(() => env.api(owner, 'saveCharge', { name: 'Internet', amount: 'cher' }), /montant en euros/);
+  assert.throws(() => env.api(owner, 'saveCharge', { name: 'Internet', amount: '' }), /montant par mois/);
+  assert.throws(() => env.api(owner, 'saveGoal', { monthlyGoal: '-5' }), /Objectif mensuel/);
+  // Le formulaire général des Réglages ne les efface pas.
+  d = env.api(owner, 'saveSettings', Object.assign({}, d.settings, { apartmentName: 'Nouveau nom', monthlyGoal: undefined, fixedCharges: undefined }));
+  assert.equal(d.settings.monthlyGoal, 2000);
+  assert.equal(d.settings.fixedCharges.length, 1);
+  // Vide = plus d'objectif.
+  d = env.api(owner, 'saveGoal', { monthlyGoal: '' });
+  assert.equal(d.goals.goal, null);
+  assert.equal(d.goals.current.resteAFaire, null);
+});
+
+test('Objectifs : brut − commissions − charges = net, nuits louées / fermées / libres passées / à venir, reste à faire', () => {
+  const { env, owner } = goalsSetup();
+  env.api(owner, 'saveGoal', { monthlyGoal: '2000', cleaningCost: '50' });
+  const d = env.api(owner, 'saveCharge', { name: 'Loyer', amount: '800' });
+  const g = d.goals;
+  assert.equal(g.months.length, 14);
+  assert.equal(g.months[0].ym, '2025-11');
+  assert.equal(g.months[13].ym, '2026-12');
+  const oct = g.months.find(m => m.ym === '2026-10');
+  assert.ok(oct.current);
+  // 400 € (4 nuits) + 4 nuits sur 5 du séjour de 600 € = 880 €. Ménage : 1 départ en octobre (le 5).
+  assert.equal(oct.brut, 880);
+  assert.equal(oct.commissions, 0);
+  assert.equal(oct.cleaningCount, 1);
+  assert.equal(oct.charges, 850);
+  assert.equal(oct.net, 30);
+  assert.equal(oct.ecart, -1970);
+  // 31 nuits : 8 louées, 2 fermées (20-21), 20 libres passées (avant le 27), 1 libre à venir (le 27 au soir).
+  assert.deepEqual(oct.nights, { booked: 8, closed: 2, freePast: 20, freeFuture: 1, days: 31 });
+  assert.equal(oct.avgNetPerNight, 110);
+  assert.ok(oct.complete);
+  const nov = g.months.find(m => m.ym === '2026-11');
+  assert.equal(nov.net, 120 - 800 - 50);
+  assert.deepEqual(nov.nights, { booked: 1, closed: 0, freePast: 0, freeFuture: 29, days: 30 });
+  assert.equal(g.months[0].net, -800, 'mois sans séjour : charges fixes seules');
+  assert.deepEqual(g.current, { ym: '2026-10', net: 30, objectif: 2000, progressPct: 2, resteAFaire: 1970, perNight: 110,
+    nightsNeeded: 18, nightsFreeFuture: 1, reachable: false });
+});
+
+test('Objectifs : données incomplètes signalées (sans montant, estimé, nuits Booking inconnues, commission inconnue)', () => {
+  const { ctx } = createEnv();
+  const stats = { 2026: { months: Array.from({ length: 12 }, () => ({ revenue: 0, estimated: 0, commission: 0, nights: 0, missing: 0, items: [] })) } };
+  stats[2026].months[8] = { revenue: 500, estimated: 200, commission: 0, nights: 3, missing: 1,
+    items: [{ id: 'b1', source: 'booking', nights: 0, net: 300, commission: null }, { id: 'b2', source: 'booking', nights: 3, net: 200, commission: null }] };
+  const rows = [
+    { checkin: '2026-09-10', checkout: '', status: 'confirmed', hidden: '' },
+    { checkin: '2026-09-20', checkout: '2026-09-23', status: 'confirmed', hidden: '' }
+  ];
+  const g = JSON.parse(JSON.stringify(ctx.goalsReport_(rows, stats, [], { monthlyGoal: '', fixedCharges: [], cleaningCost: '' }, '2026-10-27')));
+  const sep = g.months.find(m => m.ym === '2026-09');
+  assert.equal(sep.complete, false);
+  assert.equal(sep.avgNetPerNight, null, 'nuits inconnues : pas de moyenne fausse');
+  assert.equal(sep.notes.length, 4);
+  assert.match(sep.notes.join(' '), /sans montant.*estimés.*sans date de départ.*Commission inconnue/);
+  assert.equal(g.goal, null);
+  assert.equal(g.current.nightsNeeded, null);
+});
+
+test('Objectifs : jamais chez la gestionnaire (filtré serveur), ni dans l’aperçu de sa page', () => {
+  const { env, owner, manager } = goalsSetup();
+  env.api(owner, 'saveGoal', { monthlyGoal: '2000', cleaningCost: '50' });
+  env.api(owner, 'saveCharge', { name: 'Loyer', amount: '800' });
+  env.api(owner, 'createPosteLink');
+  for (const m of [env.api(manager, 'load'), env.api(owner, 'previewManager')]) {
+    const txt = JSON.stringify(m);
+    assert.equal(m.goals, undefined);
+    for (const bad of ['monthlyGoal', 'fixedCharges', 'cleaningCost', 'Loyer', 'poste']) assert.ok(!txt.includes(bad), 'gestionnaire voit : ' + bad);
+  }
+  for (const a of ['saveGoal', 'saveCharge', 'deleteCharge', 'createPosteLink', 'revokePosteLink']) {
+    assert.throws(() => env.api(manager, a, { monthlyGoal: '1' }), /non autorisée/);
+  }
+});
+
+test('Poste de commande : lien en lecture seule (JSON du résumé), changé, retiré ; aucun nom ni téléphone', () => {
+  const { env, owner } = goalsSetup();
+  env.api(owner, 'saveGoal', { monthlyGoal: '2000', cleaningCost: '50' });
+  let d = env.api(owner, 'saveCharge', { name: 'Loyer', amount: '800' });
+  assert.equal(d.posteUrl, '');
+  const get = t => { const o = env.ctx.doGet({ parameter: { poste: t } }); assert.equal(o.getMimeType(), 'JSON'); return JSON.parse(o.getContent()); };
+  assert.deepEqual(get('faux'), { ok: false, error: 'Lien invalide ou retiré.' });
+  assert.equal(get('').ok, false, 'sans lien créé, un jeton vide ne passe pas');
+  d = env.api(owner, 'createPosteLink');
+  assert.match(d.posteUrl, /^https:\/\/script\.google\.com\/macros\/s\/TEST\/exec\?poste=[0-9a-f]{64}$/);
+  const tok = d.posteUrl.split('poste=')[1];
+  assert.notEqual(tok, owner);
+  const j = get(tok);
+  assert.equal(j.ok, true);
+  assert.equal(j.currency, 'EUR');
+  assert.equal(j.goal, 2000);
+  assert.equal(j.months.length, 14);
+  const oct = j.months.find(m => m.ym === '2026-10');
+  assert.deepEqual(oct, { ym: '2026-10', brut: 880, commissions: 0, charges: 850, chargesFixed: 800, cleaning: 50, net: 30, objectif: 2000, ecart: -1970, estimated: 0,
+    nightsBooked: 8, nightsClosed: 2, nightsFreePast: 20, nightsFreeFuture: 1, days: 31, avgNetPerNight: 110, complete: true, notes: [] });
+  assert.equal(j.current.resteAFaire, 1970);
+  const raw = JSON.stringify(j);
+  for (const bad of ['Ami', 'Fermé', 'phone', 'guest', 'Loyer', owner]) assert.ok(!raw.includes(bad), 'le Poste reçoit : ' + bad);
+  // Le lien propriétaire ne sert pas de jeton Poste ; le jeton Poste n'ouvre pas l'appli.
+  assert.equal(get(owner).ok, false);
+  assert.equal(env.ctx.roleFor_(tok), '');
+  // Changer le lien : l'ancien ne marche plus. Retirer : plus aucun.
+  d = env.api(owner, 'createPosteLink');
+  const tok2 = d.posteUrl.split('poste=')[1];
+  assert.equal(get(tok).ok, false);
+  assert.equal(get(tok2).ok, true);
+  d = env.api(owner, 'revokePosteLink');
+  assert.equal(d.posteUrl, '');
+  assert.equal(get(tok2).ok, false);
+});
+
+test('Comparaison de jetons en temps constant', () => {
+  const { ctx } = createEnv();
+  assert.equal(ctx.safeEqual_('abc', 'abc'), true);
+  assert.equal(ctx.safeEqual_('abc', 'abd'), false);
+  assert.equal(ctx.safeEqual_('ab', 'abc'), false);
+  assert.equal(ctx.safeEqual_('abcd', 'abc'), false);
+  assert.equal(ctx.safeEqual_('', ''), false);
+  assert.equal(ctx.safeEqual_(undefined, null), false);
+});

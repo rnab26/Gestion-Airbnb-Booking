@@ -264,12 +264,85 @@ async function main() {
   await page.waitForSelector('#setForm');
   assert.ok(await page.isVisible('nav.tabs button[data-tab=revenus]'), 'retour à l’espace propriétaire');
 
+  // 7e. Objectifs : état vide → objectif ; charges fixes ajoutées, modifiées, supprimées (confirmation) ; visuels.
+  await page.click('nav.tabs button[data-tab=objectifs]');
+  await page.waitForSelector('#goalEmpty');
+  assert.match(await page.textContent('.cal-head .title'), /octobre 2026/);
+  assert.ok(await page.isVisible('#goalWaterfall') && await page.isVisible('#goalNights') && await page.isVisible('#goalHistory'), 'visuels même sans objectif');
+  for (const lbl of await page.$$eval('nav.tabs button', bs => bs.map(b => b.scrollWidth <= b.clientWidth + 1))) assert.ok(lbl, 'libellé d’onglet coupé');
+  await page.click('#setGoal');
+  await page.fill('input[name=monthlyGoal]', '2 000');
+  await page.click('#useFee');
+  assert.equal(await page.inputValue('input[name=cleaningCost]'), '50');
+  await page.click('#goalSave');
+  await toast(page, /Objectif enregistré/);
+  await page.waitForSelector('#goalProgress');
+  assert.match(await page.textContent('#goalProgress'), /Objectif 2\s000\s€/);
+  assert.match(await page.textContent('#goalProgress'), /Reste à faire/);
+  assert.match(await page.textContent('#goalProgress'), /encore libres ce mois-ci/);
+  assert.match(await page.textContent('#goalNights'), /Louées \d+.*Fermées \d+.*Libres passées \(perdues\) \d+.*Libres à venir \(à rattraper\) \d+/s);
+  assert.match(await page.textContent('#goalWaterfall'), /Brut encaissé.*Commissions.*Charges.*ménage.*Net/s);
+  await page.click('#addCharge0');
+  await page.fill('#chargeForm input[name=name]', 'Loyer');
+  await page.fill('#chargeForm input[name=amount]', '800');
+  await page.click('#chargeSave');
+  await toast(page, /Charge ajoutée/);
+  assert.match(await page.textContent('#goCharges'), /Charges fixes \(1\)/);
+  await shot(page, '07f-objectifs');
+  await page.$eval('#goalHistory', e => e.scrollIntoView({ block: 'start' }));
+  await page.screenshot({ path: path.join(OUT, '07f2-objectifs-historique.png') });
+  await page.click('#gNext');
+  assert.match(await page.textContent('.cal-head .title'), /novembre 2026/);
+  assert.match(await page.textContent('#goalProgress'), /Déjà réservé/);
+  await page.click('#gPrev');
+  await page.click('#gPrev');
+  assert.match(await page.textContent('#goalProgress'), /Objectif atteint|Manqué de/);
+  await page.click('#goCharges');
+  await page.waitForSelector('#goalCard');
+  await page.click('#addCharge');
+  await page.fill('#chargeForm input[name=name]', 'Électricité');
+  await page.fill('#chargeForm input[name=amount]', 'abc');
+  await page.click('#chargeSave');
+  await toast(page, /montant en euros/);
+  await page.fill('#chargeForm input[name=amount]', '60,5');
+  await page.click('#chargeSave');
+  await toast(page, /Charge ajoutée/);
+  assert.match(await page.textContent('#goalCard'), /Électricité\s*60,50\s€.*Total par mois\s*860,50\s€/s);
+  await page.click('[aria-label="Modifier Électricité"]');
+  await page.fill('#chargeForm input[name=amount]', '70');
+  await page.click('#chargeSave');
+  await toast(page, /Charge enregistrée/);
+  await page.click('[aria-label="Supprimer Électricité"]');
+  assert.match(await page.textContent('.modal'), /Supprimer la charge « Électricité » \(70,00\s€ par mois\)/);
+  await page.click('[data-a=yes]');
+  await toast(page, /Charge supprimée/);
+  assert.ok(!(await page.textContent('#goalCard')).includes('Électricité'));
+  // Lien du Poste de commande : créé, copiable, retiré.
+  await page.click('#posteCreate');
+  await toast(page, /Lien créé/);
+  const posteUrl = await page.textContent('#posteLink');
+  assert.match(posteUrl, /\/exec\?poste=[0-9a-f]{64}$/);
+  const pj = JSON.parse(env.ctx.doGet({ parameter: { poste: posteUrl.split('poste=')[1] } }).getContent());
+  assert.equal(pj.ok, true);
+  assert.equal(pj.goal, 2000);
+  await shot(page, '07g-reglages-objectif-poste');
+  await page.click('#posteRevoke');
+  await page.click('[data-a=yes]');
+  await toast(page, /Lien retiré/);
+  assert.ok(await page.isVisible('#posteCreate'));
+  assert.equal(JSON.parse(env.ctx.doGet({ parameter: { poste: posteUrl.split('poste=')[1] } }).getContent()).ok, false);
+  const ow = await page.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(ow <= 390, 'débordement horizontal (Réglages) : ' + ow);
+  await page.click('nav.tabs button[data-tab=objectifs]');
+  const ow2 = await page.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(ow2 <= 390, 'débordement horizontal (Objectifs) : ' + ow2);
+
   // 8. Page gestionnaire : planning sans montants
   const mp = await open(manager, 'manager');
   await mp.waitForSelector('.cal');
   const mtext = await mp.innerText('#app');
   // Les seuls montants visibles sont les siens (forfait par location), jamais ceux du propriétaire.
-  for (const bad of ['412', 'Revenus nets', 'HMTEST', 'Dupont', 'Réglages', 'facture', 'commission']) assert.ok(!mtext.includes(bad), 'gestionnaire voit : ' + bad);
+  for (const bad of ['412', 'Revenus nets', 'HMTEST', 'Dupont', 'Réglages', 'facture', 'commission', 'Objectif', 'Loyer', 'Charges']) assert.ok(!mtext.includes(bad), 'gestionnaire voit : ' + bad);
   const outsidePay = mtext.replace(await mp.innerText('#payCard'), '');
   assert.ok(!outsidePay.includes('€'), 'aucun montant hors de « Tes revenus »');
   // « Tes revenus » en haut, au-dessus du calendrier, pour le mois affiché : octobre = 4 départs

@@ -13,7 +13,7 @@
  * Accès : chaque page est protégée par une clé secrète dans le lien (?k=...).
  */
 
-var APP_VERSION = '1.6.6'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
+var APP_VERSION = '1.7.0'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
 
 // Mise à jour automatique : code publié sur la branche « stable », que GitHub ne
 // met à jour qu'après passage des tests (voir .github/workflows/tests.yml).
@@ -72,8 +72,18 @@ var DEFAULT_SETTINGS = {
   // Guide d'arrivée (adresse, accès, boîte à clés, Wi-Fi…) inséré à la place de {guide}. Vide = ligne retirée.
   arrivalGuide: '',
   // Ce que touche la gestionnaire à chaque départ (elle fait le ménage), affiché en haut de sa page. 0 = rien d'affiché.
-  managerFee: 50
+  managerFee: 50,
+  // Tableau « Objectifs » (propriétaire seulement) : objectif de résultat net par mois (€, vide = pas d'objectif),
+  // charges fixes mensuelles [{ id, name, amount }] et coût du ménage par séjour (€, vide = 0).
+  monthlyGoal: '',
+  fixedCharges: [],
+  cleaningCost: ''
 };
+// Réglages modifiés seulement par leurs propres actions (saveGoal, saveCharge, deleteCharge) : le formulaire
+// général des Réglages ne les envoie pas et les garde tels quels.
+var GOAL_SETTING_KEYS = ['monthlyGoal', 'fixedCharges', 'cleaningCost'];
+var GOAL_MAX = 1000000;
+var CHARGES_MAX = 30;
 var MANAGER_FEE_MAX = 1000;
 var MIN_NIGHTS_MAX = 30;
 var SYNC_HOURS_ALLOWED = [1, 2, 4, 6, 12, 24];
@@ -87,6 +97,7 @@ var EDITABLE_RES_FIELDS = ['guest', 'guestsText', 'checkin', 'checkout', 'amount
 
 function doGet(e) {
   var p = (e && e.parameter) || {};
+  if (p.poste !== undefined) return posteResponse_(p.poste);
   var props = PropertiesService.getScriptProperties();
   var boot;
   if (!props.getProperty('installed')) {
@@ -183,7 +194,13 @@ var OWNER_ACTIONS = {
   regenerateManagerLink: function () {
     PropertiesService.getScriptProperties().setProperty('managerToken', newToken_());
     return ownerData_();
-  }
+  },
+  saveGoal: function (p) { saveGoal_(p); return ownerData_(); },
+  saveCharge: function (p) { saveCharge_(p); return ownerData_(); },
+  deleteCharge: function (p) { deleteCharge_(p.id); return ownerData_(); },
+  // Lien en lecture seule pour le « Poste de commande » (?poste=…) : créé, changé ou retiré par le propriétaire.
+  createPosteLink: function () { PropertiesService.getScriptProperties().setProperty('posteToken', newToken_()); return ownerData_(); },
+  revokePosteLink: function () { PropertiesService.getScriptProperties().deleteProperty('posteToken'); return ownerData_(); }
 };
 
 var MANAGER_ACTIONS = {
@@ -212,6 +229,10 @@ function ownerData_() {
   var rows = model.rows;
   rows.sort(function (a, b) { return (a.checkin || '9999').localeCompare(b.checkin || '9999'); });
   var notes = readRows_(SHEET_NOTES, NOTE_COLS);
+  var stats = computeStats_(rows, model.unallocated);
+  var closures = closuresFor_(rows, settings.minNights);
+  var goals;
+  try { goals = goalsReport_(rows, stats, closures, settings, todayYmd_()); } catch (err) { goals = { error: friendlyError_(err) }; }
   var lastSync = JSON.parse(props.getProperty('lastSync') || 'null');
   var log = readRows_(SHEET_LOG, LOG_COLS).slice(-15).reverse();
   return {
@@ -220,9 +241,10 @@ function ownerData_() {
     nowTime: nowHm_(),
     settings: settings,
     reservations: rows,
-    closures: closuresFor_(rows, settings.minNights),
+    closures: closures,
     notes: notes,
-    stats: computeStats_(rows, model.unallocated),
+    stats: stats,
+    goals: goals,
     booking: {
       ratePct: model.ratePct,
       rateSource: model.rateSource,
@@ -244,6 +266,7 @@ function ownerData_() {
     lastUpdate: JSON.parse(props.getProperty('lastUpdate') || 'null'),
     lastImport: JSON.parse(props.getProperty('lastImport') || 'null'),
     updaterReady: !!props.getProperty('updaterCreds'),
+    posteUrl: props.getProperty('posteToken') ? baseUrl_() + '?poste=' + props.getProperty('posteToken') : '',
     authUrl: pendingAuthUrl_()
   };
 }
@@ -498,8 +521,60 @@ function saveSettings_(p) {
   var fee = feeRaw === '' ? 0 : Number(feeRaw.replace(/€/g, '').replace(/\s/g, '').replace(',', '.'));
   if (isNaN(fee) || fee < 0 || fee > MANAGER_FEE_MAX) throw new Error('Revenus de la gestionnaire : un montant par départ entre 0 et ' + MANAGER_FEE_MAX + ' €, ou vide pour ne rien afficher.');
   next.managerFee = round2_(fee);
+  GOAL_SETTING_KEYS.forEach(function (k) { next[k] = cur[k]; });
   PropertiesService.getScriptProperties().setProperty('settings', JSON.stringify(next));
   if (next.syncEveryHours !== cur.syncEveryHours) installTrigger_(next.syncEveryHours);
+}
+
+/** Montant en euros saisi (« 1 200,50 € ») : nombre ≥ 0, '' si vide ; erreur claire sinon. */
+function euroField_(v, label, max) {
+  var raw = String(v === undefined || v === null ? '' : v).replace(/€/g, '').replace(/\s/g, '').replace(',', '.');
+  if (raw === '') return '';
+  var n = Number(raw);
+  if (isNaN(n) || n < 0 || n > max) throw new Error(label + ' : un montant en euros entre 0 et ' + max + ', ou vide.');
+  return round2_(n);
+}
+
+/** Enregistre seulement les réglages donnés, sans toucher aux autres. */
+function patchSettings_(patch) {
+  withLock_(function () {
+    var cur = getSettings_();
+    Object.keys(patch).forEach(function (k) { cur[k] = patch[k]; });
+    PropertiesService.getScriptProperties().setProperty('settings', JSON.stringify(cur));
+  });
+}
+
+/** Objectif net mensuel et coût du ménage par séjour (vide = pas d'objectif / pas de ménage compté). */
+function saveGoal_(p) {
+  var patch = {};
+  if (p.monthlyGoal !== undefined) patch.monthlyGoal = euroField_(p.monthlyGoal, 'Objectif mensuel', GOAL_MAX);
+  if (p.cleaningCost !== undefined) patch.cleaningCost = euroField_(p.cleaningCost, 'Coût du ménage par séjour', MANAGER_FEE_MAX);
+  patchSettings_(patch);
+}
+
+/** Ajoute (sans id) ou modifie (avec id) une charge fixe mensuelle. */
+function saveCharge_(p) {
+  var name = str_(p.name, 60).trim();
+  if (!name) throw new Error('Charge fixe : donne-lui un nom (ex. Loyer, Électricité).');
+  var amount = euroField_(p.amount, 'Charge « ' + name + ' »', GOAL_MAX);
+  if (amount === '') throw new Error('Charge « ' + name + ' » : indique le montant par mois.');
+  var list = (getSettings_().fixedCharges || []).map(function (c) { return { id: c.id, name: c.name, amount: c.amount }; });
+  if (p.id) {
+    var c = list.filter(function (x) { return x.id === p.id; })[0];
+    if (!c) throw new Error('Cette charge n\'existe plus : recharge la page.');
+    c.name = name; c.amount = amount;
+  } else {
+    if (list.length >= CHARGES_MAX) throw new Error('Maximum ' + CHARGES_MAX + ' charges fixes.');
+    list.push({ id: Utilities.getUuid().replace(/-/g, '').slice(0, 10), name: name, amount: amount });
+  }
+  patchSettings_({ fixedCharges: list });
+}
+
+function deleteCharge_(id) {
+  var list = getSettings_().fixedCharges || [];
+  var next = list.filter(function (c) { return c.id !== id; });
+  if (!id || next.length === list.length) throw new Error('Cette charge n\'existe plus : recharge la page.');
+  patchSettings_({ fixedCharges: next });
 }
 
 function icalUrl_(v, label) {
@@ -2359,6 +2434,195 @@ function addRev_(b, mi, amount, source, estimated) {
   b.total.revenue += amount;
   if (estimated) { b.months[mi].estimated += amount; b.total.estimated += amount; }
   b.total.bySource[source] = (b.total.bySource[source] || 0) + amount;
+}
+
+// =====================================================================
+// Objectifs (propriétaire) : brut − commissions − charges = net, comparé à l'objectif du mois
+// =====================================================================
+
+var GOAL_MONTHS_BEFORE = 11; // mois passés affichés (en plus du mois en cours)
+var GOAL_MONTHS_AFTER = 2;   // mois à venir affichés
+
+/**
+ * Tableau des objectifs, mois par mois (mois en cours, 11 mois avant, 2 après). Seule source de vérité,
+ * utilisée par l'onglet Objectifs et par le lien du Poste de commande.
+ *  - revenus (net après commissions), commissions et nuits par séjour : `computeStats_` (rien n'est recalculé) ;
+ *    brut = net + commissions connues ;
+ *  - charges = charges fixes du mois + ménage × séjours partis ce mois-là (comme le forfait de la gestionnaire) ;
+ *  - net = brut − commissions − charges ; écart = net − objectif ;
+ *  - nuits (calendrier) : louées (séjours actifs), fermées (dates fermées et trous non réservables de
+ *    `closuresFor_` : jamais comptées comme libres), libres passées (perdues) et libres à venir (à partir
+ *    d'aujourd'hui, nuit de ce soir comprise, encore réservables) ;
+ *  - données incomplètes (séjour sans montant, montants estimés, nuits Booking passées inconnues,
+ *    commission inconnue) : signalées dans `notes`, jamais remplacées par un chiffre inventé.
+ */
+function goalsReport_(rows, stats, closures, settings, today) {
+  var goal = settings.monthlyGoal === '' || settings.monthlyGoal === null || settings.monthlyGoal === undefined ? null : Number(settings.monthlyGoal) || null;
+  var charges = (settings.fixedCharges || []).map(function (c) { return { name: c.name, amount: Number(c.amount) || 0 }; });
+  var fixed = round2_(charges.reduce(function (s, c) { return s + c.amount; }, 0));
+  var cleaningCost = Number(settings.cleaningCost) || 0;
+  var curYm = today.slice(0, 7);
+  var yms = [];
+  for (var i = -GOAL_MONTHS_BEFORE; i <= GOAL_MONTHS_AFTER; i++) yms.push(shiftYm_(curYm, i));
+  var first = yms[0] + '-01', last = addDays_(shiftYm_(yms[yms.length - 1], 1) + '-01', -1);
+
+  // Nuit par nuit : louée (séjour actif), fermée (closuresFor_), sinon libre.
+  var night = {};
+  var unknownNights = {}; // mois → séjours actifs sans départ connu (nuits réelles inconnues)
+  var departures = {};    // mois → séjours actifs partis ce mois-là (ménage)
+  rows.forEach(function (r) {
+    if (!isActive_(r) || !isYmd_(r.checkin)) return;
+    var hasOut = isYmd_(r.checkout) && r.checkout > r.checkin;
+    var end = hasOut ? r.checkout : addDays_(r.checkin, 1);
+    if (!hasOut) unknownNights[r.checkin.slice(0, 7)] = (unknownNights[r.checkin.slice(0, 7)] || 0) + 1;
+    var dm = (hasOut ? r.checkout : r.checkin).slice(0, 7);
+    departures[dm] = (departures[dm] || 0) + 1;
+    for (var d = r.checkin < first ? first : r.checkin; d < end && d <= last; d = addDays_(d, 1)) night[d] = 'booked';
+  });
+  (closures || []).forEach(function (c) {
+    for (var d = c.start < first ? first : c.start; d < c.end && d <= last; d = addDays_(d, 1)) if (!night[d]) night[d] = 'closed';
+  });
+
+  // Net moyen par nuit louée (après commissions) des mois passés complets : sert au « reste à faire ».
+  var refNet = 0, refNights = 0;
+  var months = yms.map(function (ym) {
+    var y = ym.slice(0, 4), mi = Number(ym.slice(5, 7)) - 1;
+    var sm = stats[y] ? stats[y].months[mi] : null;
+    var revenue = sm ? sm.revenue : 0, commission = sm ? sm.commission : 0;
+    var items = sm ? sm.items : [];
+    var revWithNights = 0, comUnknown = 0, stayNights = 0;
+    items.forEach(function (it) {
+      if (it.nights && it.net) { revWithNights += it.net; stayNights += it.nights; }
+      if (it.id && it.net && it.source !== 'direct' && (it.commission === null || it.commission === undefined)) comUnknown++; // direct : pas de commission
+    });
+    var days = daysInMonth_(Number(y), mi + 1);
+    var n = { booked: 0, closed: 0, freePast: 0, freeFuture: 0, days: days };
+    for (var k = 1; k <= days; k++) {
+      var d = ym + '-' + pad2_(k), st = night[d];
+      if (st === 'booked') n.booked++;
+      else if (st === 'closed') n.closed++;
+      else if (d < today) n.freePast++;
+      else n.freeFuture++;
+    }
+    var cleaningCount = departures[ym] || 0;
+    var cleaning = round2_(cleaningCost * cleaningCount);
+    var chargesTotal = round2_(fixed + cleaning);
+    var net = round2_(revenue - chargesTotal);
+    var notes = [];
+    if (sm && sm.missing) notes.push(sm.missing + ' séjour(s) sans montant : brut et net incomplets.');
+    if (sm && sm.estimated) notes.push('Dont ' + fmtEur_(sm.estimated) + ' estimés (séjours Booking pas encore facturés).');
+    if (unknownNights[ym]) notes.push(unknownNights[ym] + ' séjour(s) Booking sans date de départ : nuits louées et libres passées approximatives.');
+    if (comUnknown) notes.push('Commission inconnue pour ' + comUnknown + ' séjour(s) : brut et commissions sous-estimés (le net reste juste).');
+    if (ym < curYm && !unknownNights[ym] && !(sm && sm.missing) && stayNights) { refNet += revWithNights; refNights += stayNights; }
+    return {
+      ym: ym,
+      past: ym < curYm,
+      current: ym === curYm,
+      brut: round2_(revenue + commission),
+      commissions: round2_(commission),
+      revenue: round2_(revenue),
+      chargesFixed: fixed,
+      cleaning: cleaning,
+      cleaningCount: cleaningCount,
+      charges: chargesTotal,
+      net: net,
+      objectif: goal,
+      ecart: goal === null ? null : round2_(net - goal),
+      estimated: sm ? round2_(sm.estimated) : 0,
+      missing: sm ? sm.missing : 0,
+      nights: n,
+      // Net après commissions (avant charges) par nuit louée ; null si les nuits sont inconnues.
+      avgNetPerNight: stayNights && !unknownNights[ym] ? round2_(revWithNights / stayNights) : null,
+      complete: notes.length === 0,
+      notes: notes
+    };
+  });
+  var cur = months[GOAL_MONTHS_BEFORE];
+  var perNight = refNights >= 5 ? round2_(refNet / refNights) : cur.avgNetPerNight;
+  var reste = goal === null ? null : round2_(Math.max(0, goal - cur.net));
+  var needed = reste === null ? null : reste === 0 ? 0 : perNight ? Math.ceil(reste / perNight) : null;
+  return {
+    goal: goal,
+    fixedCharges: charges,
+    chargesFixed: fixed,
+    cleaningCost: cleaningCost,
+    today: today,
+    months: months,
+    current: {
+      ym: cur.ym,
+      net: cur.net,
+      objectif: goal,
+      progressPct: goal ? Math.round(cur.net / goal * 100) : null,
+      resteAFaire: reste,
+      perNight: perNight || null,
+      nightsNeeded: needed,
+      nightsFreeFuture: cur.nights.freeFuture,
+      reachable: needed === null ? null : needed <= cur.nights.freeFuture
+    }
+  };
+}
+
+function shiftYm_(ym, n) {
+  var y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1 + n;
+  y += Math.floor(m / 12);
+  m = ((m % 12) + 12) % 12;
+  return y + '-' + pad2_(m + 1);
+}
+
+/**
+ * Lien du Poste de commande (GET ?poste=<jeton>) : résumé mois par mois en JSON, en lecture seule.
+ * Aucun nom, téléphone, code de réservation ni note : seulement des montants et des nombres de nuits.
+ * Jeton propre à ce lien (différent du lien propriétaire), comparé en temps constant, retirable dans Réglages.
+ */
+function posteResponse_(token) {
+  var props = PropertiesService.getScriptProperties();
+  var out;
+  if (!props.getProperty('installed') || !safeEqual_(token, props.getProperty('posteToken'))) {
+    out = { ok: false, error: 'Lien invalide ou retiré.' };
+  } else {
+    try {
+      var settings = getSettings_();
+      var model = revenueModel_(readRows_(SHEET_RES, RES_COLS), readRows_(SHEET_INVOICES, INVOICE_COLS), settings);
+      var stats = computeStats_(model.rows, model.unallocated);
+      var g = goalsReport_(model.rows, stats, closuresFor_(model.rows, settings.minNights), settings, todayYmd_());
+      out = posteSummary_(g, settings);
+    } catch (e) {
+      out = { ok: false, error: friendlyError_(e) };
+    }
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/** Forme publique du résumé (documentée dans CLAUDE.md) : rien d'autre ne sort par le lien du Poste. */
+function posteSummary_(g, settings) {
+  return {
+    ok: true,
+    app: 'gestion-location',
+    version: APP_VERSION,
+    generatedAt: nowIso_(),
+    apartment: settings.apartmentName,
+    currency: 'EUR',
+    today: g.today,
+    goal: g.goal,
+    current: g.current,
+    months: g.months.map(function (m) {
+      return {
+        ym: m.ym, brut: m.brut, commissions: m.commissions, charges: m.charges, chargesFixed: m.chargesFixed, cleaning: m.cleaning,
+        net: m.net, objectif: m.objectif, ecart: m.ecart, estimated: m.estimated,
+        nightsBooked: m.nights.booked, nightsClosed: m.nights.closed, nightsFreePast: m.nights.freePast, nightsFreeFuture: m.nights.freeFuture, days: m.nights.days,
+        avgNetPerNight: m.avgNetPerNight, complete: m.complete, notes: m.notes
+      };
+    })
+  };
+}
+
+/** Comparaison de deux jetons en temps constant (ne dit pas où ils diffèrent). Vide = refusé. */
+function safeEqual_(a, b) {
+  a = String(a || ''); b = String(b || '');
+  if (!a || !b) return false;
+  var diff = a.length ^ b.length;
+  for (var i = 0; i < b.length; i++) diff |= (a.charCodeAt(i % a.length) ^ b.charCodeAt(i));
+  return diff === 0;
 }
 
 /** Deux réservations actives qui se chevauchent = risque de double réservation. */
