@@ -13,7 +13,7 @@
  * Accès : chaque page est protégée par une clé secrète dans le lien (?k=...).
  */
 
-var APP_VERSION = '1.7.0'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
+var APP_VERSION = '1.7.1'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
 
 // Mise à jour automatique : code publié sur la branche « stable », que GitHub ne
 // met à jour qu'après passage des tests (voir .github/workflows/tests.yml).
@@ -2457,7 +2457,8 @@ var GOAL_MONTHS_AFTER = 2;   // mois à venir affichés
  *    commission inconnue) : signalées dans `notes`, jamais remplacées par un chiffre inventé.
  */
 function goalsReport_(rows, stats, closures, settings, today) {
-  var goal = settings.monthlyGoal === '' || settings.monthlyGoal === null || settings.monthlyGoal === undefined ? null : Number(settings.monthlyGoal) || null;
+  // 0 est un vrai objectif : « juste tout couvrir » (net après charges = 0). Seul le vide veut dire « pas d'objectif ».
+  var goal = settings.monthlyGoal === '' || settings.monthlyGoal === null || settings.monthlyGoal === undefined || isNaN(Number(settings.monthlyGoal)) ? null : Number(settings.monthlyGoal);
   var charges = (settings.fixedCharges || []).map(function (c) { return { name: c.name, amount: Number(c.amount) || 0 }; });
   var fixed = round2_(charges.reduce(function (s, c) { return s + c.amount; }, 0));
   var cleaningCost = Number(settings.cleaningCost) || 0;
@@ -2552,7 +2553,7 @@ function goalsReport_(rows, stats, closures, settings, today) {
       ym: cur.ym,
       net: cur.net,
       objectif: goal,
-      progressPct: goal ? Math.round(cur.net / goal * 100) : null,
+      progressPct: goal ? Math.round(cur.net / goal * 100) : goal === 0 ? (cur.net >= 0 ? 100 : 0) : null,
       resteAFaire: reste,
       perNight: perNight || null,
       nightsNeeded: needed,

@@ -718,7 +718,7 @@ function viewObjectifs() {
     html += '<div class="card goal-empty" id="goalEmpty"><h3>🎯 Fixe ton objectif du mois</h3><p class="help">Ce que tu veux gagner chaque mois, net (après commissions et charges). Je te montre où tu en es et ce qu\'il reste à rattraper.</p>' +
       '<button class="btn primary" id="setGoal">Fixer mon objectif</button></div>';
   } else {
-    var pct = g.goal ? Math.max(0, Math.round(m.net / g.goal * 100)) : 0;
+    var pct = g.goal ? Math.max(0, Math.round(m.net / g.goal * 100)) : (m.net >= 0 ? 100 : 0); // objectif 0 = tout couvrir
     var reached = m.net >= g.goal;
     var c = g.current;
     var sub;
@@ -731,7 +731,7 @@ function viewObjectifs() {
     } else {
       sub = 'Déjà réservé : ' + fmtMoney(m.net) + (reached ? ' <b class="ok-t">✓</b>' : ' · manque ' + fmtMoney(-m.ecart)) + '<br>' + nightsWord(m.nights.freeFuture) + ' encore libres';
     }
-    html += '<div class="card" id="goalProgress"><div class="spread"><span class="small muted">Net du mois</span><span class="small muted">Objectif ' + fmtMoney(g.goal) + '</span></div>' +
+    html += '<div class="card" id="goalProgress"><div class="spread"><span class="small muted">Net du mois</span><span class="small muted">' + (g.goal === 0 ? 'Objectif : tout couvrir' : 'Objectif ' + fmtMoney(g.goal)) + '</span></div>' +
       '<div class="g-big' + (m.net < 0 ? ' neg' : '') + '">' + fmtMoney(m.net) + ' <span class="small muted">· ' + pct + ' %</span></div>' +
       '<div class="g-prog" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><i class="' + (reached ? 'done' : '') + '" style="width:' + Math.min(100, pct) + '%"></i></div>' +
       '<p class="small" style="margin:8px 0 0">' + sub + '</p></div>';
@@ -765,7 +765,7 @@ function viewObjectifs() {
   var hist = ms.slice(Math.max(0, i - 5), i + 1);
   var top = Math.max.apply(null, hist.map(function (x) { return x.net; }).concat([g.goal || 0, 1])) * 1.12; // marge au-dessus de la ligne d'objectif
   html += '<div class="card" id="goalHistory"><h3>6 derniers mois</h3><div class="hist">' +
-    (g.goal ? '<div class="hist-goal" style="bottom:calc(18px + (100% - 38px) * ' + (g.goal / top).toFixed(3) + ')"><span>objectif</span></div>' : '') +
+    (g.goal !== null ? '<div class="hist-goal" style="bottom:calc(18px + (100% - 38px) * ' + (g.goal / top).toFixed(3) + ')"><span>objectif</span></div>' : '') +
     hist.map(function (x) {
       var h = Math.max(0, x.net) / top * 100;
       var cls = g.goal === null ? '' : x.net >= g.goal ? ' ok' : ' ko';
@@ -793,7 +793,7 @@ function editGoal() {
   var fee = +s.managerFee || 0;
   var html = '<h3>Objectif du mois</h3><form id="goalForm">' +
     '<label class="f"><span>Objectif mensuel (net, €)</span><input type="text" inputmode="decimal" name="monthlyGoal" value="' + esc(s.monthlyGoal === '' ? '' : String(s.monthlyGoal).replace('.', ',')) + '" placeholder="ex. 2 000"></label>' +
-    '<p class="help">Net = revenus après commissions − charges fixes − ménage. Vide = pas d\'objectif.</p>' +
+    '<p class="help">Net = revenus après commissions − charges fixes − ménage. 0 = juste tout payer sans rien sortir de ta poche ; au-dessus, ce que tu veux gagner en plus. Vide = pas d\'objectif.</p>' +
     '<label class="f"><span>Coût du ménage par séjour (€, facultatif)</span><input type="text" inputmode="decimal" name="cleaningCost" value="' + esc(s.cleaningCost === '' ? '' : String(s.cleaningCost).replace('.', ',')) + '" placeholder="Vide = non compté"></label>' +
     (fee ? '<p class="help">Ta gestionnaire touche ' + fmtMoney(fee) + ' par départ (réglage de sa page). <button type="button" class="btn small" id="useFee">Utiliser ' + fmtMoney(fee) + '</button></p>' : '<p class="help">Compté à chaque départ, dans le mois du départ.</p>') +
     '<div class="actions"><button type="button" class="btn" data-close>Annuler</button><button type="submit" class="btn primary" id="goalSave">Enregistrer</button></div></form>';
