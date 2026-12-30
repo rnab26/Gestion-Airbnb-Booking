@@ -270,6 +270,7 @@ function moneyRows(r) {
     if (r.paid === null) pay += '<span>Versement attendu de Booking</span><b>' + fmtMoney(r.expected) + '</b>';
     else if (Math.abs(r.paid - r.expected) > 0.05) pay += '<span>Versement attendu</span><b>' + fmtMoney(r.expected) + '</b><span style="color:var(--warn)">⚠ Versé par Booking (écart de ' + fmtMoney(r.paid - r.expected) + ')</span><b>' + fmtMoney(r.paid) + '</b>';
   }
+  if (r.unpaid) pay += '<span style="color:var(--warn)">⚠ Aucun versement Airbnb reçu pour ce séjour : compté 0 €</span><b></b>';
   if (r.paid !== null && r.paid !== undefined && !(bk && Math.abs(r.paid - r.expected) > 0.05)) pay += '<span>✓ Versé par ' + (bk ? 'Booking' : 'Airbnb') + (r.paidAt ? ' le ' + fmtDate(r.paidAt) : '') + '</span><b>' + fmtMoney(r.paid) + '</b>';
   return '<div class="money">' + rows + '</div>' + (pay ? '<div class="money" data-paid>' + pay + '</div>' : '') + payoutForm(r);
 }
@@ -651,6 +652,7 @@ function resCard(r, opts) {
     // La couleur de la barre dit déjà la plateforme, le « ≈ » dit déjà que le montant est estimé.
     if (r.status === 'cancelled') badges += '<span class="badge err">' + (r.autoStatus === 'absent' ? 'Annulée (plus dans le calendrier)' : 'Annulée') + '</span>';
     if (r.hidden === '1') badges += '<span class="badge">Masquée</span>';
+    if (r.unpaid) badges += '<span class="badge warn">Jamais versé</span>';
     if (r.missingAmount) badges += '<span class="badge warn">Montant à saisir</span>';
     if (!r.checkout && r.status === 'confirmed') badges += '<span class="badge warn">Départ inconnu</span>';
   }
