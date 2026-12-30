@@ -13,7 +13,7 @@
  * Accès : chaque page est protégée par une clé secrète dans le lien (?k=...).
  */
 
-var APP_VERSION = '1.8.0'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
+var APP_VERSION = '1.8.1'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
 
 // Mise à jour automatique : code publié sur la branche « stable », que GitHub ne
 // met à jour qu'après passage des tests (voir .github/workflows/tests.yml).
@@ -39,6 +39,10 @@ var INVOICE_COLS = ['number', 'periodStart', 'periodEnd', 'sales', 'commission',
 // facturées par Booking. lines = JSON [{ kind: stay|adjust|tax, code, checkin, checkout, label, amount }].
 var PAYOUT_COLS = ['id', 'date', 'source', 'total', 'lines', 'createdAt'];
 var PAYOUT_MAX_PER_RUN = 100;
+// À augmenter quand la lecture s'améliore : les e-mails écartés (source « autre ») sont alors relus une fois.
+var PAYOUT_PARSER = '2';
+// Séjour Airbnb passé sans aucun versement après ce délai : rien n'a été payé.
+var AIRBNB_UNPAID_DAYS = 10;
 var PAYOUT_MAX = 100000;
 // Versements Booking à confirmer : seulement les départs récents (au-delà, la facture du mois fait foi).
 var PAYOUT_ASK_DAYS = 45;
@@ -1209,8 +1213,10 @@ function readPayouts_() {
 
 /** E-mails « versement envoyé » d'Airbnb : montant réel de chaque séjour, retenues et dédommagements. */
 function scanAirbnbPayouts_(ctx) {
-  var known = {};
-  readRows_(SHEET_PAYOUTS, PAYOUT_COLS).forEach(function (p) { known[p.id] = true; });
+  var known = {}, saved = readRows_(SHEET_PAYOUTS, PAYOUT_COLS);
+  var fresh = saved.filter(function (p) { return p.source !== 'autre' || p.total === PAYOUT_PARSER; });
+  if (fresh.length !== saved.length) writeRows_(SHEET_PAYOUTS, PAYOUT_COLS, fresh);
+  fresh.forEach(function (p) { known[p.id] = true; });
   var ids = [], pageToken = null;
   for (var guard = 0; guard < 20; guard++) {
     var resp = gmail_(function () { return Gmail.Users.Messages.list('me', { q: 'from:(automated@airbnb.com OR express@airbnb.com) subject:(versement OR payout)', maxResults: 500, pageToken: pageToken || undefined }); });
@@ -1225,7 +1231,7 @@ function scanAirbnbPayouts_(ctx) {
       var msg = gmail_(function () { return Gmail.Users.Messages.get('me', id, { format: 'full' }); });
       var subject = header_(msg, 'Subject');
       // Autre e-mail qui parle de versement (IBAN, rappel…) : noté comme vu pour ne pas le relire à chaque synchro.
-      if (!isAirbnbPayoutSubject_(subject)) { added.push({ id: id, date: '', source: 'autre', total: '0', lines: '[]', createdAt: ctx.now }); return; }
+      if (!isAirbnbPayoutSubject_(subject)) { added.push({ id: id, date: '', source: 'autre', total: PAYOUT_PARSER, lines: '[]', createdAt: ctx.now }); return; }
       var p = parseAirbnbPayout_(subject, plainBody_(msg));
       if (!p || !p.lines.length) p = parseAirbnbPayout_(subject, htmlLines_(msg)) || p;
       if (!p) { ctx.warnings.push('versement Airbnb illisible : « ' + subject.slice(0, 60) + ' »'); return; }
@@ -1241,7 +1247,7 @@ function scanAirbnbPayouts_(ctx) {
 }
 
 function isAirbnbPayoutSubject_(s) {
-  return /versement de .*€.*(?:envoy[ée])|(?:envoy[ée]).*versement de .*€|sent .*payout|payout of .*sent/i.test(String(s || ''));
+  return /versement de .*€.*(?:envoy[ée])|(?:envoy[ée]).*versement de .*€|sent .*payout|payout (?:of .*|was )sent/i.test(String(s || ''));
 }
 
 /** Partie HTML d'un message, une cellule de tableau par ligne (les anciens e-mails n'ont le détail que là). */
@@ -1273,13 +1279,18 @@ function parseAirbnbPayout_(subject, body) {
   function push(type, text, value) {
     var code = text.match(/\bHM[A-Z0-9]{8}\b/);
     var d = text.match(/(\d{2})\/(\d{2})\/(\d{4})\s*-\s*(\d{2})\/(\d{2})\/(\d{4})/);
-    // Mois/jour jusqu'en 2025, jour/mois ensuite : un nombre > 12 tranche, sinon la mise en page.
-    var us = !d || (Number(d[2]) > 12 || Number(d[5]) > 12 ? true : Number(d[1]) > 12 || Number(d[4]) > 12 ? false : type.charAt(0) !== '•');
-    function ymd(a, b, y) { return us ? y + '-' + a + '-' + b : y + '-' + b + '-' + a; }
+    // Airbnb écrit mois/jour ou jour/mois selon l'époque : le bon ordre donne des dates valides et le séjour le plus court.
+    function span(o) {
+      var bad = Number(o[0].slice(5, 7)) > 12 || Number(o[1].slice(5, 7)) > 12 || o[1] <= o[0];
+      return bad ? 1e9 : nightsBetween_(o[0], o[1]);
+    }
+    var us = d ? [d[3] + '-' + d[1] + '-' + d[2], d[6] + '-' + d[4] + '-' + d[5]] : ['', ''];
+    var eu = d ? [d[3] + '-' + d[2] + '-' + d[1], d[6] + '-' + d[5] + '-' + d[4]] : ['', ''];
+    var dates = d && span(eu) < span(us) ? eu : us;
     var label = type.replace(/^•/, '');
     lines.push({
       kind: /^(home|reservation|r[ée]servation|logement|stay|h[ée]bergement)$/i.test(label) ? 'stay' : /tax/i.test(label) ? 'tax' : 'adjust',
-      code: code ? code[0] : '', checkin: d ? ymd(d[1], d[2], d[3]) : '', checkout: d ? ymd(d[4], d[5], d[6]) : '', label: label, amount: value
+      code: code ? code[0] : '', checkin: dates[0], checkout: dates[1], label: label, amount: value
     });
   }
   var end = -1, i;
@@ -2641,12 +2652,19 @@ function applyPayouts_(rows, payouts, settings) {
       if (r && r.counted) {
         if (l.kind === 'stay') { r.paid = round2_((r.paid || 0) + l.amount); r.paidAt = p.date; }
         else { r.adjust = round2_(r.adjust + l.amount); r.adjustLabel = l.label; }
-      } else if (l.kind !== 'stay') {
-        extras.push({ ym: String(p.date).slice(0, 7), source: p.source, amount: l.amount, label: l.label + (l.code ? ' (' + l.code + ')' : '') });
+      } else if (!r || r.hidden !== '1') {
+        // Argent reçu ou retenu sans séjour compté (absent de l'outil, ou annulé) : au mois du versement.
+        extras.push({ ym: String(p.date).slice(0, 7), source: p.source, amount: l.amount, label: (l.kind === 'stay' ? 'Séjour versé, absent du planning' : l.label) + (l.code ? ' (' + l.code + ')' : '') });
       }
     });
   });
+  var first = payouts.filter(function (p) { return p.source === 'airbnb' && p.date; }).map(function (p) { return p.date; }).sort()[0];
+  var limit = addDays_(todayYmd_(), -AIRBNB_UNPAID_DAYS);
   rows.forEach(function (r) {
+    if (r.source === 'airbnb' && r.counted && r.code && r.paid === null && first && r.checkin >= first && r.checkin < limit && r.lockedFields.indexOf('amountNet') < 0) {
+      r.unpaid = true; r.net = 0; r.commissionAmt = null; r.amountKind = 'exact';
+      return;
+    }
     if (r.source !== 'airbnb' || r.paid === null || r.lockedFields.indexOf('amountNet') >= 0) return;
     if (r.nights >= AIRBNB_SPLIT_NIGHTS && r.net !== null && r.paid < r.net) return;
     r.net = r.paid;

@@ -126,6 +126,7 @@ Raphaël a donné (27 oct. 2026) tous les accès : commits, merges dans main, Gi
   - Tout est dans la feuille `Versements` (une ligne par e-mail / versement / indemnité) ; `Reservations` n'est pas modifiée, le modèle applique les versements au calcul. Facture arrivée après l'import → mois recalé (`settleBooking_`).
   - Versement Booking : aucun e-mail, seulement la notification Pulse → carte « Versements Booking à confirmer » (Revenus) et champ dans la fiche ; le montant suffit à retrouver prix, commission et taxe.
   - Estimation des séjours à venir sans prix : moyenne des 60 derniers jours (12 mois si moins de 10 nuits).
+- [x] 1.8.1 (30 déc.) : e-mails de versement en anglais lus, séjours payés absents du planning comptés au mois du versement, séjour Airbnb passé jamais versé = 0 € et signalé « Jamais versé »
 - [ ] Ouvert : versement Booking 100 % automatique = lire la notification Pulse sur le téléphone. Jarvis a déjà l'accès aux notifications, mais sa règle interdit la lecture de fond : décision de Raphaël.
 - **Ne jamais demander à Raphaël de se connecter à l'extranet Booking** pour les montants : compte bloqué les 27 et 30 déc. après des essais de mot de passe.
 - [ ] Idées non faites : dépenses ponctuelles, export comptable, flux iCal pour la gestionnaire

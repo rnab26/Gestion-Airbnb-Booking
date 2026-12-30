@@ -1413,3 +1413,25 @@ test('Booking : facture arrivée après l’import → séjours du mois recalés
   const oct = d.reservations.filter(x => x.source === 'booking' && x.counted && (x.checkout || '').slice(0, 7) === '2026-10');
   near(oct.reduce((t, x) => t + x.net, 0), 1201.28);
 });
+
+test('Versements Airbnb (1.8.1) : e-mail en anglais, séjour payé absent du planning, séjour jamais payé, e-mails écartés relus', () => {
+  const { env, owner } = setup();
+  const EN = '<table><tr><th>Type</th><th>Details</th><th>Amount</th></tr><tr><td>Reservation</td><td><p>02/06/2026 - 02/08/2026</p><p>HMZZZZ0007 - A B - Flat</p></td><td>147,60 €</td></tr><tr><td>Amount paid (EUR)</td><td>147,60 €</td></tr></table>';
+  env.gmail.messages.push({ id: 'en1', from: 'express@airbnb.com', date: '2026-02-07T10:00:00Z', subject: 'A 147,60 € payout was sent', body: 'x', html: EN });
+  env.sheet('Versements').data.push(['en1', '', 'autre', '0', '[]', '']);
+  const d = env.api(owner, 'sync');
+  const row = env.sheet('Versements').data.filter(x => x[0] === 'en1');
+  assert.equal(row.length, 1); assert.equal(row[0][2], 'airbnb');
+  assert.match(row[0][4], /"checkin":"2026-02-06","checkout":"2026-02-08"/);
+  const feb = d.stats['2026'].months[1];
+  assert.equal(feb.revenue, 147.6);
+  assert.match(feb.items[0].label, /absent du planning \(HMZZZZ0007\)/);
+  // Séjours passés sans versement alors que les autres sont lus : 0 €, signalés ; séjour en cours : inchangé.
+  const past = d.reservations.filter(r => r.source === 'airbnb' && r.counted && r.checkin < '2026-10-10');
+  assert.ok(past.length && past.every(r => r.unpaid && r.net === 0));
+  const cur = byKey(d, 'airbnb:HMTEST0001');
+  assert.ok(!cur.unpaid); assert.equal(cur.net, 412.3);
+  // Montant saisi à la main : respecté.
+  const e = env.api(owner, 'saveReservation', Object.assign({}, past[0], { amountNet: '99' }));
+  assert.equal(byKey(e, past[0].key).net, 99);
+});
