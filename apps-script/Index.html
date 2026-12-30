@@ -267,17 +267,17 @@ function moneyRows(r) {
   var pay = '';
   if (bk && r.tax && r.expected) {
     pay = '<span>+ Taxe de séjour (à reverser, pas un revenu)</span><b>' + fmtMoney(r.tax) + '</b>';
-    if (r.paid === null) pay += '<span>Versement attendu de Booking</span><b>' + fmtMoney(r.expected) + '</b>';
+    if (r.paid == null) pay += '<span>Versement attendu de Booking</span><b>' + fmtMoney(r.expected) + '</b>';
     else if (Math.abs(r.paid - r.expected) > 0.05) pay += '<span>Versement attendu</span><b>' + fmtMoney(r.expected) + '</b><span style="color:var(--warn)">⚠ Versé par Booking (écart de ' + fmtMoney(r.paid - r.expected) + ')</span><b>' + fmtMoney(r.paid) + '</b>';
   }
   if (r.unpaid) pay += '<span style="color:var(--warn)">⚠ Aucun versement Airbnb reçu pour ce séjour : compté 0 €</span><b></b>';
-  if (r.paid !== null && r.paid !== undefined && !(bk && Math.abs(r.paid - r.expected) > 0.05)) pay += '<span>✓ Versé par ' + (bk ? 'Booking' : 'Airbnb') + (r.paidAt ? ' le ' + fmtDate(r.paidAt) : '') + '</span><b>' + fmtMoney(r.paid) + '</b>';
+  if (r.paid != null && !(bk && Math.abs(r.paid - r.expected) > 0.05)) pay += '<span>✓ Versé par ' + (bk ? 'Booking' : 'Airbnb') + (r.paidAt ? ' le ' + fmtDate(r.paidAt) : '') + '</span><b>' + fmtMoney(r.paid) + '</b>';
   return '<div class="money">' + rows + '</div>' + (pay ? '<div class="money" data-paid>' + pay + '</div>' : '') + payoutForm(r);
 }
 // Versement Booking : aucun e-mail ne le donne (notification Pulse seulement), il se saisit ici.
 function payoutForm(r) {
   if (r.source !== 'booking' || !r.code || !r.checkout || r.checkout > S.data.today) return '';
-  var has = r.paid !== null;
+  var has = r.paid != null; // google.script.run retire les champs null : null et absent se valent
   return '<div class="row" data-payform style="margin-top:8px;flex-wrap:nowrap"><input type="text" data-payamt style="flex:1;min-width:0" aria-label="Versement reçu de Booking" placeholder="Versement reçu, ex. 97,71" value="' +
     (has ? String(r.paid).replace('.', ',') : '') + '"><button type="button" class="btn small" data-paysave>' + (has ? 'Modifier' : 'Valider') + '</button>' +
     (has ? '<button type="button" class="btn small danger" data-paydel aria-label="Retirer le versement">✕</button>' : '') + '</div>';
@@ -656,7 +656,7 @@ function resCard(r, opts) {
     if (r.missingAmount) badges += '<span class="badge warn">Montant à saisir</span>';
     if (!r.checkout && r.status === 'confirmed') badges += '<span class="badge warn">Départ inconnu</span>';
   }
-  var hasNet = isOwner() && r.net !== null && r.counted;
+  var hasNet = isOwner() && r.net != null && r.counted;
   var amt = isOwner() ? '<span class="amt">' + (hasNet ? (r.amountKind === 'facture' || r.amountKind === 'estimé' ? '≈ ' : '') + fmtMoney(r.net) : '') +
     (hasNet && r.commissionAmt !== null && r.commissionAmt !== undefined ? '<span class="small muted" style="display:block;text-align:right;font-weight:400">comm. ' + fmtMoney(r.commissionAmt) + '</span>' : '') + '</span>' : '';
   var sub = fmtDate(r.checkin) + ' → ' + (r.checkout ? fmtDate(r.checkout) : '?') + (r.nights ? ' · ' + r.nights + ' nuit' + (r.nights > 1 ? 's' : '') : '');
@@ -749,7 +749,7 @@ function viewObjectifs() {
   var html = '<div class="cal-head"><button class="icon-btn" id="gPrev" aria-label="Mois précédent"' + (i <= 0 ? ' disabled' : '') + '>‹</button><div class="title">' + monthTitle(m.ym) +
     '</div><button class="icon-btn" id="gNext" aria-label="Mois suivant"' + (i >= ms.length - 1 ? ' disabled' : '') + '>›</button></div>';
   // 1. Progression vers l'objectif (ou invitation à le fixer)
-  if (g.goal === null) {
+  if (g.goal == null) {
     html += '<div class="card goal-empty" id="goalEmpty"><h3>🎯 Fixe ton objectif du mois</h3><p class="help">Ce que tu veux gagner chaque mois, net (après commissions et charges). Je te montre où tu en es et ce qu\'il reste à rattraper.</p>' +
       '<button class="btn primary" id="setGoal">Fixer mon objectif</button></div>';
   } else {
@@ -795,18 +795,18 @@ function viewObjectifs() {
   }).join('') + '</div><div class="nleg">' + parts.map(function (p) {
     return '<span data-n="' + p[0] + '"><i class="sw n-' + p[0] + '"></i>' + esc(p[1]) + ' <b>' + p[2] + '</b></span>';
   }).join('') + '</div>' +
-    '<p class="small muted" style="margin:6px 0 0">' + n.booked + ' / ' + n.days + ' nuits louées (' + Math.round(n.booked / n.days * 100) + ' %)' + (m.avgNetPerNight !== null ? ' · ' + fmtMoney(m.avgNetPerNight) + ' net moyen / nuit' : '') + '</p></div>';
+    '<p class="small muted" style="margin:6px 0 0">' + n.booked + ' / ' + n.days + ' nuits louées (' + Math.round(n.booked / n.days * 100) + ' %)' + (m.avgNetPerNight != null ? ' · ' + fmtMoney(m.avgNetPerNight) + ' net moyen / nuit' : '') + '</p></div>';
   // 4. Historique : 6 mois jusqu'au mois affiché, objectif en pointillés
   var hist = ms.slice(Math.max(0, i - 5), i + 1);
   var top = Math.max.apply(null, hist.map(function (x) { return x.net; }).concat([g.goal || 0, 1])) * 1.12; // marge au-dessus de la ligne d'objectif
   html += '<div class="card" id="goalHistory"><h3>6 derniers mois</h3><div class="hist">' +
-    (g.goal !== null ? '<div class="hist-goal" style="bottom:calc(18px + (100% - 38px) * ' + (g.goal / top).toFixed(3) + ')"><span>objectif</span></div>' : '') +
+    (g.goal != null ? '<div class="hist-goal" style="bottom:calc(18px + (100% - 38px) * ' + (g.goal / top).toFixed(3) + ')"><span>objectif</span></div>' : '') +
     hist.map(function (x) {
       var h = Math.max(0, x.net) / top * 100;
-      var cls = g.goal === null ? '' : x.net >= g.goal ? ' ok' : ' ko';
+      var cls = g.goal == null ? '' : x.net >= g.goal ? ' ok' : ' ko';
       return '<button class="hcol' + (x.ym === m.ym ? ' sel' : '') + '" data-gym="' + x.ym + '"><span class="hv' + (x.net < 0 ? ' warn-t' : '') + '">' + shortMoney(x.net) + '</span><span class="hbar-w"><i class="hbar' + cls + (x.past || x.current ? '' : ' fut') + '" style="height:' + h.toFixed(1) + '%"></i></span><span class="hl">' + MONTHS_S[+x.ym.slice(5, 7) - 1] + '</span></button>';
     }).join('') + '</div></div>';
-  html += '<div class="row" style="margin-top:4px"><button class="btn small" id="editGoal">🎯 ' + (g.goal === null ? 'Fixer l\'objectif' : 'Modifier l\'objectif') + '</button><button class="btn small" data-goto="reglages" id="goCharges">Charges fixes (' + g.fixedCharges.length + ') ›</button></div>';
+  html += '<div class="row" style="margin-top:4px"><button class="btn small" id="editGoal">🎯 ' + (g.goal == null ? 'Fixer l\'objectif' : 'Modifier l\'objectif') + '</button><button class="btn small" data-goto="reglages" id="goCharges">Charges fixes (' + g.fixedCharges.length + ') ›</button></div>';
   return html;
 }
 function shortMoney(v) { return Math.abs(v) >= 1000 ? (Math.round(v / 100) / 10).toString().replace('.', ',') + ' k€' : Math.round(v) + ' €'; }
@@ -943,7 +943,7 @@ function viewRevenus() {
             : approx ? (it.kind === 'facture' ? 'part de la facture du mois' : 'estimé') : '';
           return '<div class="pay"' + (r ? ' data-res="' + esc(r.id) + '"' : '') + ' style="border-left-color:' + srcColor(it.source) + '"><span><b>' + label + '</b>' +
             (dates ? '<br><span class="muted">' + dates + '</span>' : '') + (detail ? '<br><span class="muted">' + detail + '</span>' : '') + '</span>' +
-            '<b style="text-align:right">' + (it.net === null ? '<span style="color:var(--warn)">à saisir</span>' : (approx ? '≈ ' : '') + fmtMoney(it.net)) + '</b></div>';
+            '<b style="text-align:right">' + (it.net == null ? '<span style="color:var(--warn)">à saisir</span>' : (approx ? '≈ ' : '') + fmtMoney(it.net)) + '</b></div>';
         }).join('') : '<p class="small muted" style="margin:4px 0 8px 10px">Aucun séjour.</p>') +
         '<p style="margin:2px 0 8px 10px"><button class="btn small" data-month="' + y + '-' + pad(i + 1) + '">Voir dans le planning</button></p></details>';
     }).join('') + '</div>';
