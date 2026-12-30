@@ -216,7 +216,7 @@ async function main() {
   const modal = await page.textContent('.modal');
   assert.match(modal, /Importée de l'export Booking · n° 7100000106/);
   assert.match(modal, /Dim\. 20 déc\. 2026/);
-  assert.match(modal, /Prix payé par le client500,00\s€/);
+  assert.match(modal, /Prix payé par le client \(hors taxe de séjour\)500,00\s€/);
   assert.match(modal, /Commission \+ frais de paiement Booking \(\d+,?\d* %\)− /);
   assert.match(modal, /Net pour toi/);
   assert.match(await page.textContent('.sheet'), /🌍\s*Israël/);
@@ -403,6 +403,31 @@ async function main() {
   await p2.click('nav.tabs button[data-tab=notes]');
   await p2.click('[data-nview=manager]');
   assert.match(await p2.textContent('.wrap'), /Plus de café/);
+
+  // 9b. Versements Booking : à confirmer dans Revenus, puis modifié et retiré depuis la fiche
+  await p2.click('nav.tabs button[data-tab=revenus]');
+  await p2.waitForSelector('#bkPay');
+  await shot(p2, '10-versements-a-confirmer');
+  const nPay = await p2.locator('[data-payok]').count();
+  const rid = await p2.locator('[data-payok]').first().getAttribute('data-payok');
+  await p2.fill('[data-payin="' + rid + '"]', '');
+  await p2.click('[data-payok="' + rid + '"]');
+  await toast(p2, /Indique le montant/);
+  await p2.fill('[data-payin="' + rid + '"]', '€ 221.48.');
+  await p2.click('[data-payok="' + rid + '"]');
+  await toast(p2, /Versement enregistré/);
+  assert.equal(await p2.locator('[data-payok]').count(), nPay - 1);
+  assert.match(await p2.textContent('#taxLine'), /À reverser/);
+  await p2.click('nav.tabs button[data-tab=resas]');
+  await p2.click('[data-view=all]');
+  await p2.click('[data-res="' + rid + '"]');
+  await p2.waitForSelector('.modal [data-paid]');
+  assert.match(await p2.textContent('.modal [data-paid]'), /Taxe de séjour \(à reverser.*221,48/s);
+  await shot(p2, '11-fiche-versement');
+  assert.ok(await p2.evaluate(() => { const m = document.querySelector('.modal'); return m.scrollWidth <= m.clientWidth + 1; }), 'fiche sans débordement');
+  await p2.click('[data-paydel]');
+  await p2.click('[data-a=yes]');
+  await toast(p2, /Versement retiré/);
 
   // 10. Lien invalide
   const inv = await open('faux', 'invalid');

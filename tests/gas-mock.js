@@ -220,6 +220,7 @@ function createEnv(opts) {
           list(user, o) {
             let msgs = gmail.messages.filter(m => /airbnb\.com|booking\.com/.test(m.from));
             if (/has:attachment/.test(o.q)) msgs = msgs.filter(m => m.attachment && /invoice|facture/i.test(m.subject));
+            if (/subject:\(versement/.test(o.q)) msgs = msgs.filter(m => /versement|payout/i.test(m.subject));
             const after = (o.q.match(/after:(\d{4})\/(\d{2})\/(\d{2})/) || []);
             if (after.length) {
               const t = Date.UTC(+after[1], +after[2] - 1, +after[3]);
@@ -242,7 +243,7 @@ function createEnv(opts) {
               msg.payload.parts = [{ mimeType: 'multipart/alternative', parts: [
                 // Comme le vrai service avancé : octets déjà décodés (sauf si le test demande du base64).
                 { mimeType: 'text/plain', body: { data: gmail.base64Bodies ? Buffer.from(m.body || '').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : Array.from(Buffer.from(m.body || '')) } },
-                { mimeType: 'text/html', body: { data: gmail.base64Bodies ? Buffer.from('<p>html</p>').toString('base64').replace(/\+/g, '-').replace(/\//g, '_') : Array.from(Buffer.from('<p>html</p>')) } }
+                { mimeType: 'text/html', body: { data: gmail.base64Bodies ? Buffer.from('<p>html</p>').toString('base64').replace(/\+/g, '-').replace(/\//g, '_') : Array.from(Buffer.from(m.html || '<p>html</p>')) } }
               ] }];
               if (m.attachment) msg.payload.parts.push({ mimeType: 'application/pdf', filename: 'invoice-' + id + '.pdf', body: { attachmentId: 'att-' + id, size: 100 } });
             }
