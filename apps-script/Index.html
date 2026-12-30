@@ -256,13 +256,46 @@ function moneyRows(r) {
   var approx = r.amountKind === 'facture' || r.amountKind === 'estimé';
   var c = r.commissionAmt;
   var rows = '';
+  var adj = r.adjust || 0, bk = r.source === 'booking';
   if (c !== null && c !== undefined) {
-    var gross = r.net + c;
-    rows += '<span>' + (r.source === 'booking' ? 'Prix payé par le client' : r.source === 'airbnb' ? 'Versement brut (avant frais Airbnb)' : 'Brut') + '</span><b>' + fmtMoney(gross) + '</b>' +
+    var gross = r.net - adj + c;
+    rows += '<span>' + (bk ? 'Prix payé par le client' + (r.tax ? ' (hors taxe de séjour)' : '') : r.source === 'airbnb' ? 'Versement brut (avant frais Airbnb)' : 'Brut') + '</span><b>' + fmtMoney(gross) + '</b>' +
       '<span>' + (r.source === 'booking' ? 'Commission + frais de paiement Booking' : r.source === 'airbnb' ? 'Frais de service hôte Airbnb' : 'Commission') + (gross ? ' (' + (Math.round(c / gross * 1000) / 10).toString().replace('.', ',') + ' %)' : '') + '</span><b>− ' + fmtMoney(c) + '</b>';
   }
+  if (adj) rows += '<span>' + esc(r.adjustLabel || 'Régularisation') + '</span><b>' + (adj < 0 ? '− ' : '+ ') + fmtMoney(Math.abs(adj)) + '</b>';
   rows += '<span><b>Net pour toi</b>' + (approx ? ' <span class="muted">(' + (r.amountKind === 'facture' ? 'part de la facture' : 'estimé') + ')</span>' : '') + '</span><b>' + (approx ? '≈ ' : '') + fmtMoney(r.net) + '</b>';
-  return '<div class="money">' + rows + '</div>';
+  var pay = '';
+  if (bk && r.tax && r.expected) {
+    pay = '<span>+ Taxe de séjour (à reverser, pas un revenu)</span><b>' + fmtMoney(r.tax) + '</b>';
+    if (r.paid === null) pay += '<span>Versement attendu de Booking</span><b>' + fmtMoney(r.expected) + '</b>';
+    else if (Math.abs(r.paid - r.expected) > 0.05) pay += '<span>Versement attendu</span><b>' + fmtMoney(r.expected) + '</b><span style="color:var(--warn)">⚠ Versé par Booking (écart de ' + fmtMoney(r.paid - r.expected) + ')</span><b>' + fmtMoney(r.paid) + '</b>';
+  }
+  if (r.paid !== null && r.paid !== undefined && !(bk && Math.abs(r.paid - r.expected) > 0.05)) pay += '<span>✓ Versé par ' + (bk ? 'Booking' : 'Airbnb') + (r.paidAt ? ' le ' + fmtDate(r.paidAt) : '') + '</span><b>' + fmtMoney(r.paid) + '</b>';
+  return '<div class="money">' + rows + '</div>' + (pay ? '<div class="money" data-paid>' + pay + '</div>' : '') + payoutForm(r);
+}
+// Versement Booking : aucun e-mail ne le donne (notification Pulse seulement), il se saisit ici.
+function payoutForm(r) {
+  if (r.source !== 'booking' || !r.code || !r.checkout || r.checkout > S.data.today) return '';
+  var has = r.paid !== null;
+  return '<div class="row" data-payform style="margin-top:8px;flex-wrap:nowrap"><input type="text" data-payamt style="flex:1;min-width:0" aria-label="Versement reçu de Booking" placeholder="Versement reçu, ex. 97,71" value="' +
+    (has ? String(r.paid).replace('.', ',') : '') + '"><button type="button" class="btn small" data-paysave>' + (has ? 'Modifier' : 'Valider') + '</button>' +
+    (has ? '<button type="button" class="btn small danger" data-paydel aria-label="Retirer le versement">✕</button>' : '') + '</div>';
+}
+function savePayout(id, input, btn) {
+  if (!input.value.trim()) { toast('Indique le montant reçu (ex. 97,71).', 'error'); input.focus(); return; }
+  act('savePayout', { id: id, amount: input.value }, 'Versement enregistré', btn);
+}
+function payoutsCard() {
+  var ids = S.data.payoutsToConfirm || [];
+  if (!ids.length) return '';
+  return '<div class="card" id="bkPay"><h3>Versements Booking à confirmer (' + ids.length + ')</h3><p class="help" style="margin-top:-4px">Montant de la notification Pulse « Versement envoyé ». Le net et la taxe de séjour se calculent tout seuls.</p>' +
+    ids.map(function (id) {
+      var r = S.data.reservations.filter(function (x) { return x.id === id; })[0];
+      return '<div style="padding:8px 0;border-top:1px solid var(--line)"><div class="spread small"><span><b>' + esc(guestLabel(r)) + '</b><br><span class="muted">' + fmtDate(r.checkin) + ' → ' + fmtDate(r.checkout) + '</span></span>' +
+        '<span class="muted" style="text-align:right">' + (r.expected ? 'attendu<br>' + fmtMoney(r.expected) : 'montant<br>inconnu') + '</span></div>' +
+        '<div class="row" style="margin-top:6px;flex-wrap:nowrap"><input type="text" data-payin="' + esc(id) + '" style="flex:1;min-width:0" aria-label="Versement reçu" placeholder="ex. 97,71" value="' + (r.expected ? String(r.expected).replace('.', ',') : '') + '">' +
+        '<button type="button" class="btn small primary" data-payok="' + esc(id) + '">Reçu</button></div></div>';
+    }).join('') + '</div>';
 }
 function fmtMoney(n) {
   if (n === null || n === undefined || n === '' || isNaN(n)) return '—';
@@ -889,6 +922,7 @@ function viewRevenus() {
     '<div class="kpi"><div class="v">' + t.nights + '</div><div class="l">Nuits louées</div></div>' +
     '<div class="kpi"><div class="v">' + occ + ' %</div><div class="l">Occupation</div></div>' +
     '<div class="kpi"><div class="v">' + (t.nights ? fmtMoney(t.revenueWithNights / t.nights) : '—') + '</div><div class="l">Net moyen / nuit</div></div></div>';
+  html += payoutsCard();
   var max = Math.max.apply(null, st.months.map(function (m) { return m.revenue; })) || 1;
   var byId = {};
   S.data.reservations.forEach(function (r) { byId[r.id] = r; });
@@ -900,7 +934,7 @@ function viewRevenus() {
         '</span></span><b class="small">' + fmtMoney(m.revenue) + '</b></div></summary>' +
         (items.length ? items.map(function (it) {
           var r = byId[it.id];
-          var label = r ? esc(guestLabel(r)) : 'Facture Booking : ventes sans séjour identifié';
+          var label = r ? esc(guestLabel(r)) : it.label ? esc(it.label) : 'Facture Booking : ventes sans séjour identifié';
           var dates = r ? fmtDate(r.checkin) + ' → ' + (r.checkout ? fmtDate(r.checkout) : '?') + (it.nights && r.nights && r.nights !== it.nights ? ' · ' + it.nights + ' nuit' + (it.nights > 1 ? 's' : '') + ' sur ' + r.nights + ' ce mois' : r && r.nights ? ' · ' + r.nights + ' nuit' + (r.nights > 1 ? 's' : '') : '') : '';
           var approx = it.kind === 'facture' || it.kind === 'estimé';
           var detail = it.commission !== null && it.commission !== undefined ? fmtMoney(it.net + it.commission) + ' − comm. ' + fmtMoney(it.commission)
@@ -917,7 +951,7 @@ function viewRevenus() {
     return '<div style="padding:5px 0"><div class="spread"><span><i class="sw" style="background:' + srcColor(k) + '"></i>' + SRC[k] + '</span><b>' + fmtMoney(bs[k]) + ' net</b></div>' +
       (c ? '<div class="small muted">Commissions ' + fmtMoney(c) + ' (' + String(Math.round(c / g * 1000) / 10).replace('.', ',') + ' % du brut' +
         (Math.abs(g - c - bs[k]) > 1 ? ', sur ' + fmtMoney(g - c) + ' de net connus' : '') + ')</div>' : '') + '</div>';
-  }).join('') + '</div>';
+  }).join('') + (t.tax ? '<div class="small muted" id="taxLine" style="padding-top:6px;border-top:1px solid var(--line)">Taxe de séjour versée avec tes séjours Booking : ' + fmtMoney(t.tax) + '. À reverser, donc pas comptée dans tes revenus.</div>' : '') + '</div>';
   html += bookingCard(y);
   return html;
 }
@@ -931,6 +965,7 @@ function bookingCard(y) {
   }).join('') + '</details>';
 }
 function bindRevenus(root) {
+  root.querySelectorAll('[data-payok]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-payok'); savePayout(id, root.querySelector('[data-payin="' + id + '"]'), b); }; });
   var p = $('#yPrev', root), n = $('#yNext', root);
   if (p) p.onclick = function () { S.year--; render(); };
   if (n) n.onclick = function () { S.year++; render(); };
@@ -1032,7 +1067,7 @@ function editReservation(r) {
     '<div class="row" style="flex-wrap:nowrap"><label class="f" style="flex:1"><span>Téléphone</span><input type="tel" name="phone" value="' + esc(r.phone || '') + '" placeholder="+33 6 …"></label>' +
     '<label class="f" style="flex:1"><span>Provenance</span><input type="text" name="location" value="' + esc(r.location || '') + '" placeholder="Ville, pays"></label></div>' +
     '<label class="f"><span>' + (src === 'airbnb' ? 'Montant net reçu (« Vous gagnez »)' : 'Montant net reçu (optionnel si prix client rempli)') + '</span><input type="text" inputmode="decimal" name="amountNet" value="' + esc(r.amountNet || '') + '" placeholder="ex. 399,41"></label>' +
-    (src !== 'airbnb' ? '<label class="f"><span>Prix payé par le client' + (src === 'booking' ? ' (net calculé avec ' + esc(String(S.data.booking.ratePct).replace('.', ',')) + ' % de commission)' : '') + '</span><input type="text" inputmode="decimal" name="amountGross" value="' + esc(r.amountGross || '') + '" placeholder="ex. 450"></label>' : '') +
+    (src !== 'airbnb' ? '<label class="f"><span>Prix payé par le client' + (src === 'booking' ? ' (nuits + ménage, sans la taxe de séjour)' : '') + '</span><input type="text" inputmode="decimal" name="amountGross" value="' + esc(r.amountGross || '') + '" placeholder="ex. 450"></label>' : '') +
     '<label class="f"><span>Statut</span><select name="status"><option value="confirmed"' + (r.status !== 'cancelled' && r.status !== 'blocked' ? ' selected' : '') + '>Confirmée</option><option value="cancelled"' + (r.status === 'cancelled' ? ' selected' : '') + '>Annulée</option>' +
       '<option value="blocked"' + (r.status === 'blocked' ? ' selected' : '') + '>Dates bloquées (pas une réservation)</option></select></label>' +
     (r.status === 'blocked' ? '<p class="small muted">Dates bloquées sur ' + esc(SRC[r.source] || 'la plateforme') + ' sans e-mail de réservation : en général un blocage à la main. Si c\'est une vraie réservation, choisis « Confirmée ».</p>' : '') +
@@ -1049,6 +1084,11 @@ function editReservation(r) {
   openModal(html, function (m) {
     m.querySelector('[data-close]').onclick = closeModal;
     var f = m.querySelector('#resForm');
+    var ps = m.querySelector('[data-paysave]'), pd = m.querySelector('[data-paydel]');
+    if (ps) ps.onclick = function () { savePayout(r.id, m.querySelector('[data-payamt]'), ps); };
+    if (pd) pd.onclick = function () {
+      confirmDialog('Retirer le versement de ' + fmtMoney(r.paid) + ' ? Le montant redeviendra calculé ou estimé.', 'Retirer', true).then(function (ok) { if (ok) act('deletePayout', { id: r.id }, 'Versement retiré'); });
+    };
     f.querySelector('[name=status]').onchange = function () { m.querySelector('#keepRow').style.display = this.value === 'cancelled' ? '' : 'none'; };
     var ap = m.querySelector('[data-addphone]');
     if (ap) ap.onclick = function () { var d = m.querySelector('#resEdit'); if (d) d.open = true; var i = f.querySelector('[name=phone]'); if (i) { i.focus(); i.scrollIntoView({ block: 'center' }); } };
@@ -1160,7 +1200,11 @@ function viewSettings() {
     '<b>Booking</b> (extranet admin.booking.com) :<ol><li>Tarifs et disponibilités › Synchroniser les calendriers</li><li>« Exporter le calendrier » › copier le lien</li></ol>Colle chaque lien ici puis Enregistrer : la synchro se lance toute seule.</div></details></div>' +
     '<div class="card"><h3>Revenus</h3><label class="f"><span>Commission Booking totale (%)</span><input type="text" inputmode="decimal" name="bookingCommissionPct" value="' + esc(String(s.bookingCommissionPct).replace('.', ',')) + '" placeholder="Automatique"></label>' +
     '<p class="help">Laisse vide : le taux réel (commission + frais de paiement) est calculé sur tes factures Booking' + (d.booking.rateSource === 'factures' ? ', actuellement ' + esc(String(d.booking.ratePct).replace('.', ',')) + ' %' : ' (17 % en attendant la première facture)') +
-    '. Il sert quand tu saisis le prix payé par un client Booking. Les montants Airbnb sont déjà nets.</p></div>' +
+    '. Il sert quand tu saisis le prix payé par un client Booking. Les montants Airbnb sont déjà nets.</p>' +
+    '<details id="bkRates"><summary>Détail d\'un versement Booking</summary><p class="help">Versement = nuits + ménage + taxe de séjour − commission − frais de paiement. À changer seulement si Booking ou la commune change ses taux.</p>' +
+    [['bookingBasePct', 'Commission seule (%)'], ['bookingPayFeePct', 'Frais de paiement (%)'], ['bookingTaxPct', 'Taxe de séjour (% des nuits hors TVA)'], ['bookingVatPct', 'TVA incluse dans le prix des nuits (%)'], ['bookingCleaning', 'Ménage facturé au client (€)']].map(function (x) {
+      return '<label class="f"><span>' + x[1] + '</span><input type="text" inputmode="decimal" name="' + x[0] + '" value="' + esc(String(s[x[0]]).replace('.', ',')) + '"></label>';
+    }).join('') + '<label class="f"><span>Ménage facturé pour les réservations reçues depuis le</span><input type="date" name="bookingCleaningSince" value="' + esc(s.bookingCleaningSince || '') + '"></label></details></div>' +
     importCard() +
     '<div class="card"><h3>Synchronisation</h3><label class="f"><span>Fréquence automatique</span><select name="syncEveryHours">' + [1, 2, 4, 6, 12, 24].map(function (h) {
       return '<option value="' + h + '"' + (+s.syncEveryHours === h ? ' selected' : '') + '>' + (h === 24 ? 'Une fois par jour' : 'Toutes les ' + (h === 1 ? 'heures' : h + ' heures')) + '</option>';
@@ -1303,7 +1347,8 @@ function bindSettings(root) {
     var fd = new FormData(f);
     var p = {};
     ['apartmentName', 'checkinTime', 'checkoutTime', 'icalAirbnb', 'icalBooking', 'bookingHotelId', 'bookingCommissionPct', 'syncEveryHours', 'managerLabel', 'managerPastDays', 'appUrl',
-      'minNights', 'managerWaMessage', 'arrivalGuide', 'managerFee'].forEach(function (k) { p[k] = (fd.get(k) || '').trim(); });
+      'minNights', 'managerWaMessage', 'arrivalGuide', 'managerFee',
+      'bookingBasePct', 'bookingPayFeePct', 'bookingTaxPct', 'bookingVatPct', 'bookingCleaning', 'bookingCleaningSince'].forEach(function (k) { p[k] = (fd.get(k) || '').trim(); });
     p.syncEveryHours = +p.syncEveryHours;
     ['emailScanEnabled', 'managerShowGuestName', 'managerShowGuestCount', 'managerShowPhone', 'managerCanAddNotes', 'autoUpdateEnabled'].forEach(function (k) { p[k] = !!fd.get(k); });
     var before = S.data.settings;

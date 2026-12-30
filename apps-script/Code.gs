@@ -13,7 +13,7 @@
  * Accès : chaque page est protégée par une clé secrète dans le lien (?k=...).
  */
 
-var APP_VERSION = '1.7.1'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
+var APP_VERSION = '1.8.0'; // à augmenter à chaque changement : c'est ce que compare la mise à jour automatique
 
 // Mise à jour automatique : code publié sur la branche « stable », que GitHub ne
 // met à jour qu'après passage des tests (voir .github/workflows/tests.yml).
@@ -24,6 +24,7 @@ var SHEET_NOTES = 'Notes';
 var SHEET_LOG = 'Journal';
 var SHEET_EMAILS = '_emails_lus';
 var SHEET_INVOICES = 'FacturesBooking';
+var SHEET_PAYOUTS = 'Versements';
 
 var RES_COLS = ['id', 'key', 'source', 'origin', 'status', 'hidden', 'code', 'guest',
   'guestsText', 'guestsCount', 'checkin', 'checkout', 'amountNet', 'amountGross',
@@ -34,6 +35,15 @@ var RES_COLS = ['id', 'key', 'source', 'origin', 'status', 'hidden', 'code', 'gu
 var NOTE_COLS = ['id', 'date', 'endDate', 'text', 'visible', 'author', 'createdAt', 'updatedAt'];
 var LOG_COLS = ['at', 'kind', 'ok', 'message'];
 var INVOICE_COLS = ['number', 'periodStart', 'periodEnd', 'sales', 'commission', 'paymentFees', 'total', 'emailId', 'readAt'];
+// Argent réellement versé ou retenu : e-mails de versement Airbnb, versements Booking saisis, indemnités
+// facturées par Booking. lines = JSON [{ kind: stay|adjust|tax, code, checkin, checkout, label, amount }].
+var PAYOUT_COLS = ['id', 'date', 'source', 'total', 'lines', 'createdAt'];
+var PAYOUT_MAX_PER_RUN = 100;
+var PAYOUT_MAX = 100000;
+// Versements Booking à confirmer : seulement les départs récents (au-delà, la facture du mois fait foi).
+var PAYOUT_ASK_DAYS = 45;
+// Un séjour Airbnb plus long est versé en plusieurs fois : un seul versement ne donne pas son total.
+var AIRBNB_SPLIT_NIGHTS = 28;
 // Taux utilisé tant qu'aucune facture Booking n'a été lue.
 var BOOKING_FALLBACK_PCT = 17;
 // Au-delà, une plage du calendrier Booking n'est pas un séjour : Booking fusionne une réservation
@@ -48,6 +58,15 @@ var DEFAULT_SETTINGS = {
   // Commission Booking totale (commission + frais de paiement), en %, appliquée
   // au prix payé par le client saisi à la main. Vide = taux réel lu sur les factures.
   bookingCommissionPct: '',
+  // Détail d'un versement Booking (vérifié au centime sur 3 versements et 1 fiche de l'extranet, déc. 2026) :
+  // versement = nuits + ménage + taxe de séjour − commission (nuits + ménage) − frais de paiement (total, taxe comprise).
+  // Taxe de séjour = % du prix des nuits hors TVA : versée au propriétaire, qui doit la reverser → jamais un revenu.
+  bookingBasePct: 17,
+  bookingPayFeePct: 1.4,
+  bookingTaxPct: 9.75,
+  bookingVatPct: 10,
+  bookingCleaning: 50,
+  bookingCleaningSince: '2026-12-01', // réservations reçues avant cette date : pas de ménage facturé
   checkinTime: '15:00',
   checkoutTime: '10:00',
   syncEveryHours: 1,
@@ -187,6 +206,8 @@ var OWNER_ACTIONS = {
   saveSettings: function (p) { saveSettings_(p); return ownerData_(); },
   checkUpdate: function () { checkUpdate_(true); return ownerData_(); },
   setUpdaterCreds: function (p) { setUpdaterCreds_(p); return ownerData_(); },
+  savePayout: function (p) { savePayout_(p); return ownerData_(); },
+  deletePayout: function (p) { deletePayout_(p.id); return ownerData_(); },
   importBookingExport: function (p) { var res = importBookingExport_(p); var d = ownerData_(); d.importResult = res; return d; },
   // Aperçu, dans l'application du propriétaire, de ce que voit la gestionnaire (mêmes données filtrées).
   previewManager: function () { return managerData_(); },
@@ -224,12 +245,12 @@ function ownerData_() {
     // Après une mise à jour : on (re)pose les déclencheurs de la nouvelle version.
     try { ensureUpdateTrigger_(); props.setProperty('triggersFor', APP_VERSION); } catch (e) { /* réessayé au prochain chargement */ }
   }
-  var invoices = readRows_(SHEET_INVOICES, INVOICE_COLS);
-  var model = revenueModel_(readRows_(SHEET_RES, RES_COLS), invoices, settings);
+  var invoices = readInvoices_();
+  var model = revenueModel_(readRows_(SHEET_RES, RES_COLS), invoices, settings, readPayouts_());
   var rows = model.rows;
   rows.sort(function (a, b) { return (a.checkin || '9999').localeCompare(b.checkin || '9999'); });
   var notes = readRows_(SHEET_NOTES, NOTE_COLS);
-  var stats = computeStats_(rows, model.unallocated);
+  var stats = computeStats_(rows, model.unallocated, model.extras);
   var closures = closuresFor_(rows, settings.minNights);
   var goals;
   try { goals = goalsReport_(rows, stats, closures, settings, todayYmd_()); } catch (err) { goals = { error: friendlyError_(err) }; }
@@ -254,6 +275,7 @@ function ownerData_() {
         return { number: i.number, periodStart: i.periodStart, periodEnd: i.periodEnd, sales: sales, fees: round2_(fees), net: round2_(sales - fees) };
       }).sort(function (a, b) { return b.periodEnd.localeCompare(a.periodEnd); })
     },
+    payoutsToConfirm: payoutsToConfirm_(rows, invoices, todayYmd_()),
     overlaps: findOverlaps_(rows),
     lastSync: lastSync,
     log: log,
@@ -490,6 +512,10 @@ function saveSettings_(p) {
     if (isNaN(pct) || pct < 0 || pct > 60) throw new Error('Commission Booking : un nombre entre 0 et 60, ou vide pour le taux réel des factures.');
     next.bookingCommissionPct = Math.round(pct * 100) / 100;
   }
+  BOOKING_PCT_FIELDS.forEach(function (f) { next[f[0]] = p[f[0]] === undefined ? cur[f[0]] : pctField_(p[f[0]], f[1]); });
+  next.bookingCleaning = p.bookingCleaning === undefined ? cur.bookingCleaning : (euroField_(p.bookingCleaning, 'Ménage facturé au client Booking', MANAGER_FEE_MAX) || 0);
+  next.bookingCleaningSince = p.bookingCleaningSince === undefined ? cur.bookingCleaningSince : String(p.bookingCleaningSince || '').trim();
+  if (next.bookingCleaningSince && !isYmd_(next.bookingCleaningSince)) throw new Error('Ménage facturé depuis le : date invalide.');
   next.checkinTime = timeField_(p.checkinTime, 'Heure d\'arrivée');
   next.checkoutTime = timeField_(p.checkoutTime, 'Heure de départ');
   var h = Number(p.syncEveryHours);
@@ -524,6 +550,17 @@ function saveSettings_(p) {
   GOAL_SETTING_KEYS.forEach(function (k) { next[k] = cur[k]; });
   PropertiesService.getScriptProperties().setProperty('settings', JSON.stringify(next));
   if (next.syncEveryHours !== cur.syncEveryHours) installTrigger_(next.syncEveryHours);
+}
+
+var BOOKING_PCT_FIELDS = [['bookingBasePct', 'Commission Booking seule'], ['bookingPayFeePct', 'Frais de paiement Booking'],
+  ['bookingTaxPct', 'Taxe de séjour'], ['bookingVatPct', 'TVA incluse dans le prix des nuits']];
+
+/** Pourcentage saisi (« 9,75 % »), entre 0 et 60 ; vide = 0. */
+function pctField_(v, label) {
+  var raw = String(v === null ? '' : v).replace(/%/g, '').replace(/\s/g, '').replace(',', '.');
+  var n = raw === '' ? 0 : Number(raw);
+  if (isNaN(n) || n < 0 || n > 60) throw new Error(label + ' : un pourcentage entre 0 et 60.');
+  return n;
 }
 
 /** Montant en euros saisi (« 1 200,50 € ») : nombre ≥ 0, '' si vide ; erreur claire sinon. */
@@ -777,6 +814,7 @@ function runSync_(kind) {
     if (settings.emailScanEnabled) {
       try { scanEmails_(ctx); } catch (e) { (isQuotaError_(e) ? ctx.warnings : ctx.errors).push('Lecture des e-mails : ' + friendlyError_(e)); }
       try { scanBookingInvoices_(ctx); } catch (e) { (isQuotaError_(e) ? ctx.warnings : ctx.errors).push('Factures Booking : ' + friendlyError_(e)); }
+      try { scanAirbnbPayouts_(ctx); } catch (e) { (isQuotaError_(e) ? ctx.warnings : ctx.errors).push('Versements Airbnb : ' + friendlyError_(e)); }
     }
     [['airbnb', settings.icalAirbnb, 'Airbnb'], ['booking', settings.icalBooking, 'Booking']].forEach(function (s) {
       if (!s[1]) return;
@@ -794,7 +832,7 @@ function runSync_(kind) {
   var c = ctx.counts;
   var msg = c.added + ' nouvelle(s), ' + c.updated + ' mise(s) à jour, ' + c.cancelled + ' annulée(s)' +
     (c.removed ? ', ' + c.removed + ' retirée(s)' : '') + ' — ' + c.emails + ' e-mail(s) lu(s)' +
-    (c.invoices ? ', ' + c.invoices + ' facture(s) Booking lue(s)' : '');
+    (c.invoices ? ', ' + c.invoices + ' facture(s) Booking lue(s)' : '') + (c.payouts ? ', ' + c.payouts + ' versement(s) lu(s)' : '');
   if (ctx.errors.length) msg += ' | Erreurs : ' + ctx.errors.join(' ; ');
   if (ctx.warnings.length) msg += ' | À vérifier : ' + ctx.warnings.join(' ; ');
   var ok = ctx.errors.length === 0;
@@ -1088,6 +1126,8 @@ function scanEmails_(ctx) {
 function scanBookingInvoices_(ctx) {
   var known = {};
   readRows_(SHEET_INVOICES, INVOICE_COLS).forEach(function (i) { known[i.emailId] = true; known['n' + i.number] = true; });
+  readRows_(SHEET_PAYOUTS, PAYOUT_COLS).forEach(function (p) { known[p.id] = true; });
+  var claims = [];
   var resp = gmail_(function () { return Gmail.Users.Messages.list('me', { q: 'from:booking.com subject:(invoice OR facture) has:attachment', maxResults: 100 }); });
   var added = [];
   var stop = false;
@@ -1110,6 +1150,12 @@ function scanBookingInvoices_(ctx) {
       var data = gmail_(function () { return Gmail.Users.Messages.Attachments.get('me', ref.id, att.body.attachmentId); }).data;
       var text = pdfToText_(bytesOf_(data), att.filename || 'facture.pdf');
       var inv = parseBookingInvoice_(text, subject);
+      var claim = inv ? null : parseBookingClaim_(text);
+      if (claim) {
+        claims.push({ id: ref.id, date: claim.date || Utilities.formatDate(new Date(Number(msg.internalDate)), 'Europe/Paris', 'yyyy-MM-dd'), source: 'booking', total: String(-claim.amount),
+          lines: JSON.stringify([{ kind: 'adjust', code: claim.number, label: 'Indemnité client retenue par Booking', amount: -claim.amount }]), createdAt: ctx.now });
+        return;
+      }
       if (!inv) { ctx.warnings.push('facture Booking illisible : « ' + subject + ' »'); return; }
       if (known['n' + inv.number]) return;
       inv.emailId = ref.id;
@@ -1121,7 +1167,214 @@ function scanBookingInvoices_(ctx) {
     }
   });
   if (added.length) appendRows_(SHEET_INVOICES, INVOICE_COLS, added);
-  ctx.counts.invoices = added.length;
+  if (claims.length) appendRows_(SHEET_PAYOUTS, PAYOUT_COLS, claims);
+  ctx.counts.invoices = added.length + claims.length;
+}
+
+/**
+ * Factures lues, frais compris. Les factures d'avant nov. 2025 disent « Coûts de transaction » (non lus avant la
+ * 1.8.0) : ils se déduisent du total dû (total = commission + frais, sans TVA : autoliquidation).
+ */
+function readInvoices_() {
+  return readRows_(SHEET_INVOICES, INVOICE_COLS).map(function (i) {
+    var gap = round2_((Number(i.total) || 0) - (Number(i.commission) || 0));
+    if (!(Number(i.paymentFees) > 0) && gap > 0) i.paymentFees = String(gap);
+    return i;
+  });
+}
+
+/** Facture Booking « D11 - Indemnisation » : somme versée au client et retenue sur les versements. */
+function parseBookingClaim_(text) {
+  var t = String(text || '').replace(/\r/g, '');
+  if (!/Indemnisation|Frais de r[ée]clamation|Compensation|claim/i.test(t) || /note de cr[ée]dit|credit note/i.test(t)) return null;
+  var num = t.match(/r[ée]servation\s+n\S{0,3}\s*(\d{8,12})/i) || t.match(/(?:booking|reservation)\s+(?:number|no\.?|n\S{0,2})\s*:?\s*(\d{8,12})/i);
+  var am = t.match(/(?:EUR|€)\s*(\d[\d \u00a0\u202f.,]*\d)/);
+  var amount = am ? parseAmount_(am[1]) : null;
+  if (!num || !(amount > 0)) return null;
+  var d = t.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  return { number: num[1], amount: amount, date: d ? d[3] + '-' + d[2] + '-' + d[1] : '' };
+}
+
+// =====================================================================
+// Versements réels (ce qui arrive vraiment sur le compte)
+// =====================================================================
+
+function readPayouts_() {
+  return readRows_(SHEET_PAYOUTS, PAYOUT_COLS).map(function (p) {
+    var lines = [];
+    try { lines = JSON.parse(p.lines || '[]'); } catch (e) { lines = []; }
+    return { id: p.id, date: p.date, source: p.source, total: Number(p.total) || 0, lines: lines };
+  });
+}
+
+/** E-mails « versement envoyé » d'Airbnb : montant réel de chaque séjour, retenues et dédommagements. */
+function scanAirbnbPayouts_(ctx) {
+  var known = {};
+  readRows_(SHEET_PAYOUTS, PAYOUT_COLS).forEach(function (p) { known[p.id] = true; });
+  var ids = [], pageToken = null;
+  for (var guard = 0; guard < 20; guard++) {
+    var resp = gmail_(function () { return Gmail.Users.Messages.list('me', { q: 'from:(automated@airbnb.com OR express@airbnb.com) subject:(versement OR payout)', maxResults: 500, pageToken: pageToken || undefined }); });
+    (resp.messages || []).forEach(function (m) { if (!known[m.id]) ids.push(m.id); });
+    pageToken = resp.nextPageToken;
+    if (!pageToken) break;
+  }
+  if (ids.length > PAYOUT_MAX_PER_RUN) { ids = ids.slice(0, PAYOUT_MAX_PER_RUN); ctx.warnings.push('versements Airbnb lus en plusieurs fois : suite à la prochaine synchro'); }
+  var added = [];
+  try {
+    ids.forEach(function (id) {
+      var msg = gmail_(function () { return Gmail.Users.Messages.get('me', id, { format: 'full' }); });
+      var subject = header_(msg, 'Subject');
+      // Autre e-mail qui parle de versement (IBAN, rappel…) : noté comme vu pour ne pas le relire à chaque synchro.
+      if (!isAirbnbPayoutSubject_(subject)) { added.push({ id: id, date: '', source: 'autre', total: '0', lines: '[]', createdAt: ctx.now }); return; }
+      var p = parseAirbnbPayout_(subject, plainBody_(msg));
+      if (!p || !p.lines.length) p = parseAirbnbPayout_(subject, htmlLines_(msg)) || p;
+      if (!p) { ctx.warnings.push('versement Airbnb illisible : « ' + subject.slice(0, 60) + ' »'); return; }
+      if (!p.lines.length) ctx.warnings.push('versement Airbnb de ' + fmtEur_(p.total) + ' : détail illisible');
+      added.push({ id: id, date: Utilities.formatDate(new Date(Number(msg.internalDate)), 'Europe/Paris', 'yyyy-MM-dd'), source: 'airbnb',
+        total: String(p.total), lines: JSON.stringify(p.lines), createdAt: ctx.now });
+    });
+  } finally {
+    // Ce qui est lu est gardé, même si Gmail coupe en route.
+    if (added.length) appendRows_(SHEET_PAYOUTS, PAYOUT_COLS, added);
+    ctx.counts.payouts = added.filter(function (p) { return p.source === 'airbnb'; }).length;
+  }
+}
+
+function isAirbnbPayoutSubject_(s) {
+  return /versement de .*€.*(?:envoy[ée])|(?:envoy[ée]).*versement de .*€|sent .*payout|payout of .*sent/i.test(String(s || ''));
+}
+
+/** Partie HTML d'un message, une cellule de tableau par ligne (les anciens e-mails n'ont le détail que là). */
+function htmlLines_(msg) {
+  var html = '';
+  (function walk(part) {
+    if (!part) return;
+    if (part.mimeType === 'text/html' && part.body && part.body.data && !html) html = decode_(part.body.data);
+    (part.parts || []).forEach(walk);
+  })(msg.payload);
+  return html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>|<\/(?:p|div|tr|td|th|h\d|li|table)>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;|&#160;/g, ' ').replace(/&euro;|&#8364;/g, '€').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+}
+
+/**
+ * Versement Airbnb → total et lignes. Deux mises en page réelles :
+ *  - depuis nov. 2025 : « Nom 226,29 € EUR » puis « Logement • dates », l'annonce, le code ;
+ *  - avant : type, dates (mois/jour/année), « HM… - Nom - annonce », référence, montant.
+ * Les lignes ne sont gardées que si leur somme égale le total : jamais de détail à moitié lu.
+ */
+function parseAirbnbPayout_(subject, body) {
+  var AMT = '(-?\\s?\\d[\\d \\u00a0\\u202f.,]*)\\s*€';
+  function amount(x) { return parseAmount_(x.replace(/^-\s+/, '-')); }
+  var tm = String(subject || '').match(new RegExp(AMT));
+  var total = tm ? amount(tm[1]) : null;
+  if (total === null) return null;
+  var all = String(body || '').replace(/\r/g, '').split('\n').map(function (l) { return l.replace(/[\u00a0\u202f]/g, ' ').trim(); }).filter(Boolean);
+  var lines = [];
+  function push(type, text, value) {
+    var code = text.match(/\bHM[A-Z0-9]{8}\b/);
+    var d = text.match(/(\d{2})\/(\d{2})\/(\d{4})\s*-\s*(\d{2})\/(\d{2})\/(\d{4})/);
+    // Mois/jour jusqu'en 2025, jour/mois ensuite : un nombre > 12 tranche, sinon la mise en page.
+    var us = !d || (Number(d[2]) > 12 || Number(d[5]) > 12 ? true : Number(d[1]) > 12 || Number(d[4]) > 12 ? false : type.charAt(0) !== '•');
+    function ymd(a, b, y) { return us ? y + '-' + a + '-' + b : y + '-' + b + '-' + a; }
+    var label = type.replace(/^•/, '');
+    lines.push({
+      kind: /^(home|reservation|r[ée]servation|logement|stay|h[ée]bergement)$/i.test(label) ? 'stay' : /tax/i.test(label) ? 'tax' : 'adjust',
+      code: code ? code[0] : '', checkin: d ? ymd(d[1], d[2], d[3]) : '', checkout: d ? ymd(d[4], d[5], d[6]) : '', label: label, amount: value
+    });
+  }
+  var end = -1, i;
+  for (i = 0; i < all.length; i++) if (/^(?:Montant total pay[ée]|Montant pay[ée]|Total (?:amount )?paid|Amount paid)/i.test(all[i])) { end = i; break; }
+  if (end >= 0) {
+    var newRe = new RegExp('^(.+?)\\s+' + AMT + '\\s*(?:EUR)?$'), oldRe = new RegExp('^' + AMT + '\\s*(?:EUR)?$');
+    var start = -1;
+    for (i = 0; i < end; i++) if (/^(?:D[ée]tails|Details)$/i.test(all[i]) && !/^(?:Montant|Amount)$/i.test(all[i + 1] || '')) start = i;
+    if (start >= 0) {
+      for (i = start + 1; i < end; i++) {
+        var m = all[i].match(newRe);
+        var next = all[i + 1] || '';
+        if (!m || next.indexOf('•') < 0) continue;
+        var rest = [];
+        for (var j = i + 1; j < end && !(all[j].match(newRe) && (all[j + 1] || '').indexOf('•') >= 0); j++) rest.push(all[j]);
+        push('•' + next.split('•')[0].trim(), rest.join(' '), amount(m[2]));
+      }
+    }
+    if (!lines.length) {
+      var head = -1;
+      for (i = 0; i < end; i++) if (/^(?:Montant|Amount)$/i.test(all[i])) { head = i; break; }
+      var block = [];
+      for (i = head + 1; head >= 0 && i < end; i++) {
+        var o = all[i].match(oldRe);
+        if (!o) { block.push(all[i]); continue; }
+        if (block.length) push(block[0], block.join(' '), amount(o[1]));
+        block = [];
+      }
+    }
+  }
+  var sum = 0;
+  lines.forEach(function (l) { sum += l.amount; });
+  if (Math.abs(round2_(sum) - total) > 0.005) lines = [];
+  return { total: total, lines: lines };
+}
+
+/** Versement Booking saisi (montant seul, ou texte de la notification Pulse collé tel quel). */
+function savePayout_(p) {
+  var text = String(p.amount === undefined || p.amount === null ? '' : p.amount);
+  var m = text.match(/(?:€|EUR)\s*(\d[\d \u00a0\u202f.,]*)/i) || text.match(/(\d[\d \u00a0\u202f.,]*)/);
+  var n = m ? parseAmount_(m[1].replace(/[\s.,]+$/, '')) : null;
+  if (!(n > 0) || n > PAYOUT_MAX) throw new Error('Versement : indique le montant reçu (ex. 97,71).');
+  if (p.date && !isYmd_(p.date)) throw new Error('Date du versement invalide.');
+  withLock_(function () {
+    var r = readRows_(SHEET_RES, RES_COLS).filter(function (x) { return x.id === p.id; })[0];
+    if (!r || r.source !== 'booking' || !r.code) throw new Error('Réservation Booking introuvable.');
+    var id = 'booking:' + r.code;
+    var rows = readRows_(SHEET_PAYOUTS, PAYOUT_COLS).filter(function (x) { return x.id !== id; });
+    rows.push({ id: id, date: p.date || todayYmd_(), source: 'booking', total: String(n),
+      lines: JSON.stringify([{ kind: 'stay', code: r.code, label: 'Versement Booking', amount: n }]), createdAt: nowIso_() });
+    writeRows_(SHEET_PAYOUTS, PAYOUT_COLS, rows);
+  });
+}
+
+function deletePayout_(id) {
+  withLock_(function () {
+    var r = readRows_(SHEET_RES, RES_COLS).filter(function (x) { return x.id === id; })[0];
+    var key = r ? 'booking:' + r.code : '';
+    var rows = readRows_(SHEET_PAYOUTS, PAYOUT_COLS);
+    var next = rows.filter(function (x) { return x.id !== key; });
+    if (!r || next.length === rows.length) throw new Error('Aucun versement saisi pour cette réservation.');
+    writeRows_(SHEET_PAYOUTS, PAYOUT_COLS, next);
+  });
+}
+
+/** Séjours Booking partis récemment, pas encore facturés, dont le versement n'a pas été saisi. */
+function payoutsToConfirm_(rows, invoices, today) {
+  var billed = {};
+  invoices.forEach(function (i) { billed[String(i.periodEnd).slice(0, 7)] = true; });
+  return rows.filter(function (r) {
+    return r.source === 'booking' && r.code && r.counted && r.status === 'confirmed' && r.paid === null && r.checkout && r.checkout < today &&
+      r.checkout >= addDays_(today, -PAYOUT_ASK_DAYS) && !billed[bookingMonth_(r)];
+  }).sort(function (a, b) { return b.checkout.localeCompare(a.checkout); }).map(function (r) { return r.id; });
+}
+
+/**
+ * Détail d'un séjour Booking, au centime. À partir du prix (nuits + ménage) ou, s'il manque, du versement reçu.
+ * Renvoie { gross, tax, expected, net, commission } ; net = versement − taxe de séjour.
+ */
+function bookingBreakdown_(s, gross, cleaning, paid) {
+  var k = Number(s.bookingBasePct) / 100, f = Number(s.bookingPayFeePct) / 100;
+  var t = Number(s.bookingTaxPct) / 100 / (1 + Number(s.bookingVatPct) / 100);
+  function fromNights(n, c) {
+    var g = round2_(n + c), tax = round2_(n * t), total = round2_(g + tax);
+    var commission = round2_(round2_(g * k) + round2_(total * f));
+    return { gross: g, tax: tax, commission: commission, net: round2_(g - commission), expected: round2_(total - commission) };
+  }
+  if (gross !== null) return fromNights(Math.max(0, gross - cleaning), Math.min(cleaning, gross));
+  var n = (paid - cleaning * (1 - k - f)) / ((1 + t) * (1 - f) - k);
+  if (n <= 0) { cleaning = 0; n = paid / ((1 + t) * (1 - f) - k); }
+  var b = fromNights(round2_(n), cleaning);
+  b.net = round2_(paid - b.tax); // le versement réel fait foi, au centime
+  b.commission = round2_(b.gross - b.net);
+  b.expected = paid;
+  return b;
 }
 
 function findPdfPart_(part) {
@@ -1373,7 +1626,7 @@ function parseBookingInvoice_(text, subject) {
   var sales = t.match(new RegExp('(?:R[ée]servations|Reservations)\\s+' + CUR + NUM + '\\s+' + CUR + NUM, 'i'));
   if (!per || !sales) return null;
   var num = String(subject || '').match(/(?:invoice|facture)\D*(\d{6,})/i) || t.match(/(?:Num[ée]ro de facture|Invoice number)\s*:?\s*(\d{6,})/i);
-  var fees = t.match(new RegExp('(?:Frais de service de paiement|Payments? service fees?|Payment charges?)\\s+' + CUR + NUM, 'i'));
+  var fees = t.match(new RegExp('(?:Frais de service de paiement|Co[ûu]ts de transaction|Payments? service fees?|Payment charges?|Transaction costs?)\\s+' + CUR + NUM, 'i'));
   var total = t.match(new RegExp('(?:Montant total d[ûu]|Total amount due)\\s+' + CUR + NUM, 'i'));
   var out = {
     number: num ? num[1] : per[6] + per[5] + per[4],
@@ -1518,7 +1771,7 @@ function importBookingExport_(p) {
   if (!parsed.records.length && !parsed.errors.length) throw new Error('Aucune réservation dans ce fichier.');
   var result = withLock_(function () {
     var rows = readRows_(SHEET_RES, RES_COLS);
-    var out = applyBookingExport_(parsed.records, rows, readRows_(SHEET_INVOICES, INVOICE_COLS), nowIso_());
+    var out = applyBookingExport_(parsed.records, rows, readInvoices_(), nowIso_());
     writeRows_(SHEET_RES, RES_COLS, out.rows);
     return out.summary;
   });
@@ -2290,9 +2543,11 @@ function bookingMonth_(r) {
  *  - exact : e-mail Airbnb ou saisie ;
  *  - facture : Booking sans montant saisi, le net réel du mois (facture) est
  *    réparti entre les séjours Booking partis ce mois-là, au prorata des nuits ;
- *  - estimé : Booking d'un mois pas encore facturé, net moyen par nuit des factures.
+ *  - estimé : Booking d'un mois pas encore facturé, net moyen par nuit des séjours récents.
+ * Les versements réels priment : Airbnb (e-mails) et Booking (saisis). Retenues et dédommagements sont rattachés
+ * à leur séjour ; ceux qui n'en ont pas (ou une annulée non comptée) vont dans `extras`, au mois du versement.
  */
-function revenueModel_(rawRows, invoices, settings) {
+function revenueModel_(rawRows, invoices, settings, payouts) {
   var rate = bookingRate_(settings, invoices);
   var rows = rawRows.map(function (r) {
     var o = {};
@@ -2305,12 +2560,15 @@ function revenueModel_(rawRows, invoices, settings) {
     o.commissionAmt = commissionAmount_(r, o.net, rate.pct);
     return o;
   });
+  var extras = applyPayouts_(rows, payouts || [], settings);
   var byMonth = {};
   invoices.forEach(function (i) {
     var ym = String(i.periodEnd).slice(0, 7);
-    var m = byMonth[ym] || (byMonth[ym] = { net: 0 });
+    var m = byMonth[ym] || (byMonth[ym] = { net: 0, sales: 0 });
+    m.sales += Number(i.sales) || 0;
     m.net += (Number(i.sales) || 0) - (Number(i.commission) || 0) - (Number(i.paymentFees) || 0);
   });
+  settleBooking_(rows, byMonth, settings);
   var unallocated = {};
   var allocNet = 0, allocNights = 0, allocNetAll = 0, allocCount = 0;
   Object.keys(byMonth).forEach(function (ym) {
@@ -2335,13 +2593,20 @@ function revenueModel_(rawRows, invoices, settings) {
   });
   // Estimation des séjours Booking pas encore facturés : net moyen par nuit des séjours Booking au
   // montant exact (import de l'export) sur les 12 derniers mois ; à défaut, celui des parts de facture.
-  var yearAgo = addDays_(todayYmd_(), -365), exNet = 0, exNights = 0, exStays = 0, exAll = 0;
-  rows.forEach(function (r) {
-    if (r.source !== 'booking' || !r.counted || r.amountKind !== 'exact' || !r.net || r.status === 'cancelled') return;
-    if ((r.checkout || r.checkin) < yearAgo) return;
-    exAll += r.net; exStays++;
-    if (r.nights) { exNet += r.net; exNights += r.nights; }
-  });
+  var exNet = 0, exNights = 0, exStays = 0, exAll = 0;
+  function sample(days) {
+    var since = addDays_(todayYmd_(), -days);
+    exNet = exNights = exStays = exAll = 0;
+    rows.forEach(function (r) {
+      if (r.source !== 'booking' || !r.counted || r.amountKind !== 'exact' || !r.net || r.status === 'cancelled') return;
+      if ((r.checkout || r.checkin) < since) return;
+      exAll += r.net; exStays++;
+      if (r.nights) { exNet += r.net; exNights += r.nights; }
+    });
+  }
+  // Prix récents d'abord (les tarifs changent) ; pas assez de nuits en 60 jours : les 12 derniers mois.
+  sample(60);
+  if (exNights < 10) sample(365);
   var perNight = exNights >= 10 ? exNet / exNights : allocNights ? allocNet / allocNights : 0;
   // Séjours sans date de départ connue (Booking passé) : moyenne par séjour.
   var perStay = exStays >= 5 ? exAll / exStays : allocCount ? allocNetAll / allocCount : 0;
@@ -2350,9 +2615,84 @@ function revenueModel_(rawRows, invoices, settings) {
       var est = r.nights && perNight ? perNight * r.nights : perStay;
       if (est) { r.net = round2_(est); r.amountKind = 'estimé'; }
     }
+    // Retenue ou dédommagement du séjour : compté une fois son montant connu, quelle que soit sa source.
+    if (r.adjust && r.net !== null) r.net = round2_(r.net + r.adjust);
     r.missingAmount = r.counted && r.net === null;
   });
-  return { rows: rows, unallocated: unallocated, ratePct: rate.pct, rateSource: rate.source, perNight: round2_(perNight) };
+  return { rows: rows, unallocated: unallocated, extras: extras, ratePct: rate.pct, rateSource: rate.source, perNight: round2_(perNight) };
+}
+
+/** Rattache les versements réels à leur séjour : r.paid, r.adjust, r.tax. Renvoie les montants sans séjour compté. */
+function applyPayouts_(rows, payouts, settings) {
+  var byCode = {}, extras = [];
+  rows.forEach(function (r) {
+    r.paid = null; r.adjust = 0; r.adjustLabel = ''; r.tax = null; r.expected = null;
+    if (r.code) byCode[r.source + ':' + r.code] = r;
+  });
+  payouts.forEach(function (p) {
+    p.lines.forEach(function (l) {
+      if (l.kind === 'tax') return; // taxe de séjour : à reverser, jamais un revenu
+      var r = l.code ? byCode[p.source + ':' + l.code] : null;
+      if (!r && !l.code && l.checkin) {
+        // Anciennes retenues Airbnb : les dates du séjour, sans son code.
+        var same = rows.filter(function (x) { return x.source === p.source && x.counted && x.checkin === l.checkin && x.checkout === l.checkout; });
+        if (same.length === 1) r = same[0];
+      }
+      if (r && r.counted) {
+        if (l.kind === 'stay') { r.paid = round2_((r.paid || 0) + l.amount); r.paidAt = p.date; }
+        else { r.adjust = round2_(r.adjust + l.amount); r.adjustLabel = l.label; }
+      } else if (l.kind !== 'stay') {
+        extras.push({ ym: String(p.date).slice(0, 7), source: p.source, amount: l.amount, label: l.label + (l.code ? ' (' + l.code + ')' : '') });
+      }
+    });
+  });
+  rows.forEach(function (r) {
+    if (r.source !== 'airbnb' || r.paid === null || r.lockedFields.indexOf('amountNet') >= 0) return;
+    if (r.nights >= AIRBNB_SPLIT_NIGHTS && r.net !== null && r.paid < r.net) return;
+    r.net = r.paid;
+    r.amountKind = 'exact';
+  });
+  return extras;
+}
+
+/**
+ * Séjours Booking : versement saisi, puis facture du mois répartie au centime quand les ventes concordent,
+ * sinon formule Booking exacte sur le prix. Un montant net saisi à la main n'est jamais remplacé.
+ */
+function settleBooking_(rows, byMonth, s) {
+  var months = {};
+  rows.forEach(function (r) {
+    if (r.source !== 'booking' || !r.counted || r.lockedFields.indexOf('amountNet') >= 0) return;
+    var gross = r.amountGross === '' || r.amountGross === undefined || r.amountGross === null ? null : Number(r.amountGross);
+    if (gross === null && r.paid === null) return;
+    var cleaning = s.bookingCleaningSince && String(r.createdAt).slice(0, 10) >= s.bookingCleaningSince ? Number(s.bookingCleaning) || 0 : 0;
+    var b = bookingBreakdown_(s, gross, cleaning, r.paid);
+    r.tax = b.tax; r.expected = b.expected; r.gross = b.gross;
+    var paidOk = r.paid !== null && Math.abs(r.paid - b.expected) <= 0.05;
+    if (paidOk) { b.net = round2_(r.paid - b.tax); b.commission = round2_(b.gross - b.net); }
+    // Taux global imposé dans les Réglages : il garde la main sur les séjours sans versement.
+    if (r.paid === null && String(s.bookingCommissionPct) !== '') return;
+    var ym = bookingMonth_(r);
+    if (byMonth[ym] && gross !== null) (months[ym] = months[ym] || []).push({ r: r, b: b, fixed: paidOk });
+    // Mois facturé dont les ventes ne concordent pas : le net déjà connu reste.
+    if (byMonth[ym] && gross !== null && !paidOk && r.net !== null) return;
+    r.net = b.net; r.commissionAmt = b.commission; r.amountKind = 'exact';
+  });
+  Object.keys(months).forEach(function (ym) {
+    var list = months[ym], sales = 0, open = 0;
+    list.forEach(function (x) { sales += x.b.gross; if (!x.fixed) open += x.b.gross; });
+    if (Math.abs(round2_(sales) - byMonth[ym].sales) >= 0.05 || !open) return;
+    var left = byMonth[ym].sales - byMonth[ym].net;
+    list.forEach(function (x) { if (x.fixed) left -= x.b.commission; });
+    var cents = Math.round(left * 100), given = 0;
+    var parts = list.filter(function (x) { return !x.fixed; }).map(function (x) {
+      var exact = cents * x.b.gross / open, c = Math.floor(exact + 1e-9);
+      given += c;
+      return { r: x.r, gross: x.b.gross, c: c, rest: exact - c };
+    });
+    parts.slice().sort(function (a, b) { return b.rest - a.rest; }).slice(0, Math.max(0, cents - given)).forEach(function (p) { p.c++; });
+    parts.forEach(function (p) { p.r.commissionAmt = p.c / 100; p.r.net = round2_(p.gross - p.c / 100); p.r.amountKind = 'exact'; });
+  });
 }
 
 /**
@@ -2361,7 +2701,7 @@ function revenueModel_(rawRows, invoices, settings) {
  * mois d'arrivée. Chaque mois liste ses paiements (items : séjour, nuits du mois,
  * net et commission de ces nuits) ; brut et commissions connus par plateforme.
  */
-function computeStats_(rows, unallocated) {
+function computeStats_(rows, unallocated, extras) {
   var years = {};
   function bucket(y) {
     if (!years[y]) {
@@ -2374,6 +2714,11 @@ function computeStats_(rows, unallocated) {
     var b = bucket(ym.slice(0, 4)), mi = Number(ym.slice(5, 7)) - 1;
     addRev_(b, mi, unallocated[ym], 'booking', false);
     b.months[mi].items.push({ id: '', source: 'booking', nights: 0, net: round2_(unallocated[ym]), commission: null, kind: 'facture' });
+  });
+  (extras || []).forEach(function (x) {
+    var b = bucket(x.ym.slice(0, 4)), mi = Number(x.ym.slice(5, 7)) - 1;
+    addRev_(b, mi, x.amount, x.source, false);
+    b.months[mi].items.push({ id: '', source: x.source, nights: 0, net: round2_(x.amount), commission: null, kind: 'exact', label: x.label });
   });
   rows.forEach(function (r) {
     if (!r.counted || !isYmd_(r.checkin)) return;
@@ -2416,6 +2761,7 @@ function computeStats_(rows, unallocated) {
       }
       b.months[mi].items.push({ id: r.id, source: r.source, nights: nn, net: amount === null ? null : round2_(amount), commission: c === null ? null : round2_(c), kind: r.amountKind });
     });
+    if (r.tax) { var ty = (r.checkout || r.checkin).slice(0, 4); bucket(ty).total.tax = round2_((bucket(ty).total.tax || 0) + r.tax); }
   });
   Object.keys(years).forEach(function (y) {
     var t = years[y].total;
@@ -2583,8 +2929,8 @@ function posteResponse_(token) {
   } else {
     try {
       var settings = getSettings_();
-      var model = revenueModel_(readRows_(SHEET_RES, RES_COLS), readRows_(SHEET_INVOICES, INVOICE_COLS), settings);
-      var stats = computeStats_(model.rows, model.unallocated);
+      var model = revenueModel_(readRows_(SHEET_RES, RES_COLS), readInvoices_(), settings, readPayouts_());
+      var stats = computeStats_(model.rows, model.unallocated, model.extras);
       var g = goalsReport_(model.rows, stats, closuresFor_(model.rows, settings.minNights), settings, todayYmd_());
       out = posteSummary_(g, settings);
     } catch (e) {
@@ -2654,7 +3000,7 @@ function db_() {
 }
 
 function ensureSheets_(ss) {
-  [[SHEET_RES, RES_COLS], [SHEET_NOTES, NOTE_COLS], [SHEET_LOG, LOG_COLS], [SHEET_EMAILS, ['id']], [SHEET_INVOICES, INVOICE_COLS]].forEach(function (d) {
+  [[SHEET_RES, RES_COLS], [SHEET_NOTES, NOTE_COLS], [SHEET_LOG, LOG_COLS], [SHEET_EMAILS, ['id']], [SHEET_INVOICES, INVOICE_COLS], [SHEET_PAYOUTS, PAYOUT_COLS]].forEach(function (d) {
     sheet_(ss, d[0], d[1]);
   });
   var first = ss.getSheetByName('Sheet1') || ss.getSheetByName('Feuille 1') || ss.getSheetByName('Feuille1');

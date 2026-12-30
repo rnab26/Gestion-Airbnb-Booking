@@ -157,8 +157,10 @@ test('Revenus : Airbnb net, Booking brut − commission, répartition par nuit',
   const b1 = byKey(data, 'booking:7100000001');
   let d = env.api(owner, 'saveReservation', Object.assign({}, b1, { amountGross: '450' }));
   const nb = byKey(d, 'booking:7100000001');
-  assert.equal(nb.net, 373.5, '450 × (1 − 17 %), taux par défaut sans facture');
-  assert.equal(d.stats['2026'].months[10].revenue, 373.5);
+  // 450 − 17 % (76,50) − 1,4 % de frais sur 489,89 (450 + 39,89 de taxe de séjour) = 6,86
+  assert.equal(nb.net, 366.64);
+  assert.equal(nb.expected, 406.53, 'versement attendu = net + taxe de séjour');
+  assert.equal(d.stats['2026'].months[10].revenue, 366.64);
   // Changer la commission recalcule partout.
   d = env.api(owner, 'saveSettings', Object.assign({}, d.settings, { bookingCommissionPct: '20' }));
   assert.equal(byKey(d, 'booking:7100000001').net, 360);
@@ -992,8 +994,8 @@ test('Export Booking : rapprochement par numéro, montants nets exacts, total = 
   assert.equal(r.guestsText, '2 adultes');
   assert.equal(r.amountGross, '360');
   assert.equal(r.amountKind, 'exact');
-  // Mois sans facture : frais de paiement au taux réel des factures (19,11 / 1 470,35).
-  assert.equal(r.net, Math.round((360 - 61.2 - 360 * 19.11 / 1470.35) * 100) / 100);
+  // Mois sans facture : 360 − 61,20 − 1,4 % de (360 + 31,91 de taxe) = 5,49.
+  assert.equal(r.net, 293.31);
   // Octobre : la somme des nets des départs d'octobre = net de la facture, au centime.
   const oct = d.reservations.filter(x => x.source === 'booking' && x.counted && (x.checkout || '').slice(0, 7) === '2026-10');
   assert.deepEqual(oct.map(x => x.code).sort(), ['7100000101', '7100000102', '7100000103', '7100000104']);
@@ -1301,4 +1303,113 @@ test('Comparaison de jetons en temps constant', () => {
   assert.equal(ctx.safeEqual_('abcd', 'abc'), false);
   assert.equal(ctx.safeEqual_('', ''), false);
   assert.equal(ctx.safeEqual_(undefined, null), false);
+});
+
+// ---------- 1.8.0 : ce qui est affiché = ce qui est versé (montants inventés, structures réelles) ----------
+const near = (a, b, m) => assert.ok(Math.abs(a - b) < 0.005, (m || '') + ' ' + a + ' ≠ ' + b);
+const PAY_OLD = '<table><tr><th>Type</th><th>Détails</th><th>Montant</th></tr>' +
+  '<tr><td>Resolution Adjustment</td><td><p>10/25/2026 - 10/29/2026</p><p>Resolution Adjustment</p><p>Référence de l\'annonce : 1</p></td><td>-20,00&nbsp;€ EUR</td></tr>' +
+  '<tr><td>Home</td><td><p>10/25/2026 - 10/29/2026</p><p>HMTEST0001 - Jean Dupont - Appartement</p></td><td>420,00 € EUR</td></tr>' +
+  '<tr><td>Cancellation Fee</td><td><p>07/29/2026 - 08/01/2026</p><p>HMZZZZ0009 - X Y - Appartement</p></td><td>-45,00 €</td></tr>' +
+  '<tr><td>Montant payé (EUR)</td><td>355,00 €</td></tr></table>';
+const PAY_NEW = 'Un montant de 1 174,50 € EUR a été envoyé aujourd\'hui\n\nCompte bancaire\n\nDétails\n\nA B -30,00 € EUR\n\nRégularisation de la résolution • 25/10/2026 - 29/10/2026\n\nAppart (1)\n\nHMTEST0001\n\n' +
+  'C D 1 204,50 € EUR\n\nLogement • 11/12/2026 - 13/12/2026\n\nAppart (1)\n\nHMTEST0003\n\nMontant total payé : 1 174,50 € EUR\n';
+
+test('Versement Airbnb : ancienne et nouvelle mise en page, dates mois/jour ou jour/mois, somme contrôlée', () => {
+  const { ctx } = createEnv();
+  const n = ctx.parseAirbnbPayout_('Nous avons envoyé un versement de 1 174,50 € EUR', PAY_NEW);
+  assert.deepEqual(JSON.parse(JSON.stringify(n.lines)), [
+    { kind: 'adjust', code: 'HMTEST0001', checkin: '2026-10-25', checkout: '2026-10-29', label: 'Régularisation de la résolution', amount: -30 },
+    { kind: 'stay', code: 'HMTEST0003', checkin: '2026-12-11', checkout: '2026-12-13', label: 'Logement', amount: 1204.5 }]);
+  const html = ctx.htmlLines_({ payload: { mimeType: 'text/html', body: { data: Array.from(Buffer.from(PAY_OLD)) } } });
+  const o = ctx.parseAirbnbPayout_('Un versement de 355,00 € a été envoyé', html);
+  assert.deepEqual(Array.from(o.lines, l => [l.kind, l.code, l.checkin, l.amount].join('|')),
+    ['adjust||2026-10-25|-20', 'stay|HMTEST0001|2026-10-25|420', 'adjust|HMZZZZ0009|2026-07-29|-45']);
+  assert.equal(ctx.parseAirbnbPayout_('Un versement de 356,00 € a été envoyé', html).lines.length, 0, 'somme ≠ total : détail refusé');
+  assert.equal(ctx.parseAirbnbPayout_('Vos versements sont interrompus', ''), null);
+});
+
+test('Versements Airbnb lus à la synchro : montant réel, retenue sur le bon séjour, frais sans séjour au mois du versement', () => {
+  const { env, owner } = setup();
+  env.gmail.messages.push(
+    { id: 'pay1', from: 'express@airbnb.com', date: '2026-10-26T10:00:00Z', subject: 'Un versement de 355,00 € a été envoyé', body: 'Un versement de 355,00 € vous a été émis.', html: PAY_OLD },
+    { id: 'pay2', from: 'automated@airbnb.com', date: '2026-10-26T11:00:00Z', subject: 'Vos versements ont été interrompus', body: 'x' });
+  let d = env.api(owner, 'sync');
+  const r = byKey(d, 'airbnb:HMTEST0001');
+  assert.equal(r.paid, 420); assert.equal(r.adjust, -20); assert.equal(r.net, 400, 'séjour modifié : 420 versés − 20 retenus');
+  const oct = d.stats['2026'].months[9];
+  assert.equal(oct.revenue, 355, 'revenu du mois = argent reçu');
+  assert.ok(oct.items.some(i => i.label === 'Cancellation Fee (HMZZZZ0009)' && i.net === -45));
+  const n = env.sheet('Versements').data.length, gets = env.gmail.gets;
+  d = env.api(owner, 'sync');
+  assert.equal(env.sheet('Versements').data.length, n, 'jamais compté deux fois');
+  assert.equal(d.stats['2026'].months[9].revenue, 355);
+  // Montant net saisi à la main : gardé.
+  d = env.api(owner, 'saveReservation', Object.assign({}, byKey(d, 'airbnb:HMTEST0001'), { amountNet: '390' }));
+  assert.equal(byKey(d, 'airbnb:HMTEST0001').net, 370);
+});
+
+test('Versement Booking saisi : nuits, ménage, commission et taxe de séjour retrouvés au centime', () => {
+  const { env } = setup();
+  const s = env.ctx.getSettings_();
+  // 2 nuits à 100 + ménage 50 ; taxe 17,73 ; total 267,73 ; commission 42,50 ; frais 3,75 → 221,48 versés.
+  const direct = env.ctx.bookingBreakdown_(s, 250, 50, null);
+  assert.deepEqual([direct.tax, direct.commission, direct.net, direct.expected], [17.73, 46.25, 203.75, 221.48]);
+  const back = env.ctx.bookingBreakdown_(s, null, 50, 221.48);
+  assert.deepEqual([back.gross, back.tax, back.commission, back.net], [250, 17.73, 46.25, 203.75]);
+  for (let nights = 1; nights <= 16; nights++) for (const price of [59.33, 63, 71.1, 119]) for (const c of [0, 50]) {
+    const g = Math.round((nights * price + c) * 100) / 100, a = env.ctx.bookingBreakdown_(s, g, c, null), b = env.ctx.bookingBreakdown_(s, null, c, a.expected);
+    near(b.net + b.tax, a.expected, 'net + taxe = versement'); assert.ok(Math.abs(b.gross - g) <= 0.02 && Math.abs(b.net - a.net) <= 0.01, nights + '×' + price);
+  }
+});
+
+test('Versement Booking : à confirmer, saisi (texte de la notification collé), modifié, retiré ; jamais chez la gestionnaire', () => {
+  const { env, owner, manager } = setup();
+  env.gmail.messages.push({ id: 'bk9', from: 'noreply@booking.com', date: '2026-10-24T10:00:00Z', subject: 'Booking.com - Nouvelle réservation ! (7100000900, samedi 24 octobre 2026)', body: '' },
+    { id: 'bk9m', from: '7100000900-x@guest.booking.com', date: '2026-10-25T10:00:00Z', subject: 'ZOE TEST nous a envoyé ce message',
+      body: require('./fixtures/emails').GUEST_MSG.replace(/7100000001/g, '7100000900').replace(/ANA LOPEZ/g, 'ZOE TEST').replace('mercredi 4 novembre 2026', 'samedi 24 octobre 2026').replace('samedi 7 novembre 2026', 'lundi 26 octobre 2026') });
+  let d = env.api(owner, 'saveSettings', Object.assign({}, env.api(owner, 'sync').settings, { bookingCleaningSince: '2026-10-01' }));
+  const id = byKey(d, 'booking:7100000900').id;
+  assert.ok(d.payoutsToConfirm.includes(id));
+  assert.throws(() => env.api(owner, 'savePayout', { id, amount: 'abc' }), /montant reçu/);
+  assert.throws(() => env.api(manager, 'savePayout', { id, amount: '10' }), /non autorisée/);
+  d = env.api(owner, 'savePayout', { id, amount: 'Nous vous avons envoyé € 221.48.' });
+  let r = byKey(d, 'booking:7100000900');
+  assert.deepEqual([r.paid, r.net, r.tax, r.commissionAmt, r.amountKind], [221.48, 203.75, 17.73, 46.25, 'exact']);
+  assert.ok(!d.payoutsToConfirm.includes(id));
+  assert.equal(d.stats['2026'].total.tax, 17.73);
+  assert.ok(!/221\.48|203\.75|Versement/.test(JSON.stringify(env.api(manager, 'load'))));
+  d = env.api(owner, 'savePayout', { id, amount: '230,00' });
+  assert.equal(byKey(d, 'booking:7100000900').paid, 230);
+  assert.equal(env.sheet('Versements').data.filter(x => x[0] === 'booking:7100000900').length, 1);
+  d = env.api(owner, 'deletePayout', { id });
+  r = byKey(d, 'booking:7100000900');
+  assert.equal(r.paid, null); assert.notEqual(r.amountKind, 'exact');
+  assert.throws(() => env.api(owner, 'deletePayout', { id }), /Aucun versement/);
+});
+
+test('Booking : indemnité client (facture D11) déduite du séjour ; « Coûts de transaction » des anciennes factures comptés', () => {
+  const { env, owner } = setup();
+  const claim = 'Numéro de facture :\nDate : 1660000009\n03/11/2026\nDescription\nMontant\nD11 - Indemnisation/Frais de réclamation payés en votre nom relatifs à EUR 40,25\nla réservation n° 7100000001 - Réclamation 2026-11-04 / 2026-11-07\nMontant total dû EUR 40,25';
+  let d = env.api(owner, 'saveReservation', Object.assign({}, byKey(env.api(owner, 'load'), 'booking:7100000001'), { amountGross: '450' }));
+  env.gmail.messages.push({ id: 'claim1', from: 'noreply@booking.com', date: '2026-10-27T09:00:00Z', subject: 'Booking.com Invoice 1660000009', body: '', attachment: claim });
+  d = env.api(owner, 'sync');
+  assert.doesNotMatch(d.lastSync.message, /illisible/);
+  assert.equal(byKey(d, 'booking:7100000001').net, 326.39, '366,64 − 40,25');
+  d = env.api(owner, 'sync');
+  assert.equal(byKey(d, 'booking:7100000001').net, 326.39, 'une seule fois');
+  const old = 'Période : 01/10/2025 - 31/10/2025\nCoûts de transaction EUR 3,10\nRéservations EUR 200,00 EUR 34,00\nMontant total dû EUR 37,10';
+  assert.equal(env.ctx.parseBookingInvoice_(old, 'Booking.com Invoice 1640000001').paymentFees, '3.1');
+  // Déjà enregistrée sans ses frais par une ancienne version : déduits du total.
+  env.sheet('FacturesBooking').data.push(['1640000002', '2025-09-01', '2025-09-30', '200', '34', '0', '37.1', 'zz', '']);
+  assert.equal(env.ctx.readInvoices_().filter(i => i.number === '1640000002')[0].paymentFees, '3.1');
+});
+
+test('Booking : facture arrivée après l’import → séjours du mois recalés, total = facture au centime', () => {
+  const { env, owner } = setup();
+  let d = importFile(env, owner, bx.xls(), 'x.xls');
+  withInvoice(env);
+  d = env.api(owner, 'load');
+  const oct = d.reservations.filter(x => x.source === 'booking' && x.counted && (x.checkout || '').slice(0, 7) === '2026-10');
+  near(oct.reduce((t, x) => t + x.net, 0), 1201.28);
 });
