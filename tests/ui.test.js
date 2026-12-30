@@ -52,7 +52,8 @@ async function main() {
       const args = JSON.parse(argsJson);
       try {
         const v = fn === 'install' ? env.install() : env.api.apply(null, args);
-        return JSON.stringify({ value: v === undefined ? null : v });
+        // Comme le vrai google.script.run : les champs null d'un objet disparaissent (vu en prod, 30 déc. 2026).
+        return JSON.stringify({ value: v === undefined ? null : v }, (k, x) => (x === null && k !== '' && k !== 'value' && !/^\d+$/.test(k) ? undefined : x));
       } catch (e) { return JSON.stringify({ error: e.message }); }
     });
     const html = env.ctx.doGet({ parameter: k ? { k } : {} }).getContent().replace('<head>', '<head>' + SHIM);
@@ -428,6 +429,11 @@ async function main() {
   await p2.click('[data-paydel]');
   await p2.click('[data-a=yes]');
   await toast(p2, /Versement retiré/);
+  await p2.click('[data-res="' + rid + '"]');
+  await p2.waitForSelector('.modal [data-paid]');
+  assert.match(await p2.textContent('.modal [data-paid]'), /Versement attendu de Booking/);
+  assert.equal(await p2.inputValue('[data-payamt]'), '');
+  await p2.click('[data-close]');
 
   // 10. Lien invalide
   const inv = await open('faux', 'invalid');
